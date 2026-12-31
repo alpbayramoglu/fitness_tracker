@@ -1067,6 +1067,7 @@ details.prog > summary { padding: 15px 16px; }
 .macros .m-fat .bar i { background: var(--c1); }
 .macros .bar i.over { background: var(--danger); }
 .sum-foot { display: flex; justify-content: space-between; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+.sum-foot.more { margin-top: 6px; padding-top: 0; border-top: 0; }
 .sum-foot b { color: var(--text); font-variant-numeric: tabular-nums; }
 .sum-goal { font-size: 13px; color: var(--muted); margin-top: 10px; }
 .sum-goal b { color: var(--text); }

@@ -24,10 +24,10 @@ Hepsi bu SKILL.md ile aynı klasörde (`~/.claude/skills/fitness-koc/`). Betiği
 | `hepsi --gun 28` | Aşağıdakilerin hepsi tek çıktıda; değerlendirmede bunu kullan |
 | `ozet --gun 28` | Sıklık, kas grubu başına haftalık set (önceki dönemle), seans süresi, atlanan hareketler, her hareketin durumu |
 | `hareket "Leg Press"` | Tek hareketin seans seans geçmişi: setler, seanstaki sıra, gün, notlar, muadil |
-| `beslenme --gun 28` | Kalori, protein, adım (hafta hafta), kilo hızı ve hata payı, koruma kalorisi |
+| `beslenme --gun 28` | Kalori, protein, adım, uyku (hafta hafta), kilo hızı ve hata payı, koruma kalorisi |
 | `donem` | Cut/bulk dönemleri: kilo, bel, yağ, yağsız kütle, hız, hedef hıza uyum, güç; hedefler |
 | `program` | Güncel program: gün başına set ve süre, sekilen günler, planlanan ve fiilen yapılan haftalık set |
-| `yorgunluk --gun 56` | Hafta hafta yük ve performans, deload işaretleri, ağır squat/deadlift etkisi |
+| `yorgunluk --gun 56` | Hafta hafta yük ve performans, deload işaretleri, ağır squat/deadlift etkisi, kısa uyku sonrası performans |
 | `notlar --gun 28` | Notlar, o günün setleri ve nottan sonra ne olduğu |
 
 Dönem için `--gun N` ya da `--baslangic YYYY-AA-GG --bitis YYYY-AA-GG`. Dönemler verinin bittiği günden geriye sayılır, bugünden değil.

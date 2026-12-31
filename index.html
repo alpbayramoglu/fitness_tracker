@@ -29,7 +29,7 @@
     <div id="w-root"></div>
   </section>
 
-  <!-- GÜNLÜK: beslenme, adım, notlar -->
+  <!-- GÜNLÜK: beslenme, adım, uyku, notlar -->
   <section id="view-nutrition" class="view">
     <div id="n-date-nav" class="date-host on-band"></div>
     <input type="date" id="n-date" hidden>
@@ -37,16 +37,18 @@
     <div id="n-goal"></div>
     <div class="card">
       <h2 id="n-entry-title">Bugünü gir</h2>
-      <div class="row two">
+      <div class="row three">
         <label>Kalori (kcal) <input type="number" id="n-kcal" inputmode="numeric"></label>
         <label>Adım <input type="number" id="n-steps" inputmode="numeric" placeholder="ör. 8500"></label>
+        <label>Uyku (saat) <input type="number" id="n-sleep_h" inputmode="decimal" step="0.25" min="0" max="24" placeholder="ör. 6,5"></label>
       </div>
       <div class="row three">
         <label>Protein (g) <input type="number" id="n-protein_g" inputmode="decimal"></label>
         <label>Karb. (g) <input type="number" id="n-carb_g" inputmode="decimal"></label>
         <label>Yağ (g) <input type="number" id="n-fat_g" inputmode="decimal"></label>
       </div>
-      <button type="button" id="n-save" class="primary">Kalori, makro ve adımı kaydet</button>
+      <p class="hint">Uyku: önceki gece. 6,5 = 6 saat 30 dakika.</p>
+      <button type="button" id="n-save" class="primary">Günü kaydet</button>
     </div>
     <div class="card tip-card" id="n-tip"></div>
     <div class="card">
@@ -122,6 +124,10 @@
     <div class="card">
       <h2>Adım</h2>
       <div id="p-steps-chart" class="chart"></div>
+    </div>
+    <div class="card">
+      <h2>Uyku</h2>
+      <div id="p-sleep-chart" class="chart"></div>
     </div>
     <div class="card">
       <h2>Kalori</h2>

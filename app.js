@@ -1,8 +1,9 @@
 "use strict";
 
 // keep in step with VERSION in sw.js; add a CHANGELOG entry for every release the user would notice
-const APP_VERSION = 62;
+const APP_VERSION = 63;
 const CHANGELOG = [
+  { v: 63, date: "2026-12-31", added: ["Günlük: uyku süresi (saat). Son 7 günün ortalaması üstteki kartta, grafiği İlerleme'de"] },
   { v: 62, date: "2026-12-31", added: ["Vücut ölçüleri: Yağsız kütle grafiği. Kilo ve yağ oranından hesaplanır, ayrıca ölçü girmen gerekmez"] },
   { v: 61, date: "2026-12-31", added: ["Günlük: kendi kalori ve makro hedefini elle yazabilirsin (Hedef koy)", "Dönemler: hedef hız (kg/hafta). Kart yolunda mı, hızlı mı, yavaş mı olduğunu ve bitiş tarihindeki tahmini kiloyu gösterir; bitiş ileri bir tarih olabilir", "Takvim: ‹ › ile eski aylara git", "Hareket gelişimi: pull-up ve dips vücut ağırlığınla, ağırlıksız hareketler tekrar sayısıyla izlenir", "Gün ekranı: o gün programın dışında yaptığın hareketler de listelenir", "Grafikler: ilk, son ve en iyi değer grafiğin üstünde yazar; hedefin kesik çizgiyle, dönemlerin (cut, bulk) adıyla görünür"],
     changed: ["Adım grafiği sütun oldu; uzun aralıklarda adım ve kalori haftalık ortalamayla gösterilir", "Kilo grafiği: tartı değerleri nokta, 7 günlük ortalama çizgi", "Grafiklerde günlük noktalar koyulaştı, yazılar büyüdü; küçük ölçüm farkları artık uçurum gibi görünmez", "Sol–sağ ve yağ–yağsız kütle renkleri renk körlüğünde de ayrılır", "Haftalık seri takvim haftasına göre sayılır; artık günden güne değişmez", "Başka bir günden birkaç set yapınca antrenman o güne geçmez; hareketlerin çoğu hangi gündense onda kalır", "İlerleme çok daha hızlı açılır, setler daha hızlı kaydedilir", "Günlük: son kayıtlar iki satır; ondalıklar her yerde virgüllü", "Vücut kompozisyonu: yağsız kütle kaybı artık yeşil görünmez; haftalık hız iki ondalıklı"],
@@ -1199,7 +1200,7 @@ function restoreRest() {
 
 // ---------- nutrition ----------
 // fiber_g stays in the data (older entries, exports) but is no longer entered
-const N_FIELDS = ["kcal", "protein_g", "carb_g", "fat_g", "steps"];
+const N_FIELDS = ["kcal", "protein_g", "carb_g", "fat_g", "steps", "sleep_h"]; // sleep_h: hours of the night that ended that morning
 const MACROS = ["kcal", "protein_g", "carb_g", "fat_g", "fiber_g"];
 const hasData = (r) => r && (N_FIELDS.some((f) => r[f] != null) || noteLines(r.notes).length);
 const nutRow = (date) => cache.nutrition.find((n) => n.date === date);
@@ -1226,9 +1227,9 @@ function renderNutrition() {
     ? `<h2>Son kayıtlar</h2>` + recent.map((n) => {
         const macros = MACROS.some((f) => n[f] != null);
         const notes = noteLines(n.notes);
-        const sub = [macros ? `P${fmt(n.protein_g)} · K${fmt(n.carb_g)} · Y${fmt(n.fat_g)}` : "", n.steps != null ? `${numTR(n.steps)} adım` : ""];
+        const sub = [macros ? `P${fmt(n.protein_g)} · K${fmt(n.carb_g)} · Y${fmt(n.fat_g)}` : "", [n.steps != null && `${numTR(n.steps)} adım`, n.sleep_h != null && `${numTR(n.sleep_h, 2)} sa uyku`].filter(Boolean).join(" · ")];
         return `<button type="button" class="nut-row ${n.date === date ? "on" : ""}" data-nut-date="${n.date}">
-          <span class="nut-top"><b>${weekday(n.date)}, ${fmtDate(n.date)}${onTarget(n) ? ` <span class="hit" title="Hedefte">✓</span>` : ""}</b><span>${n.kcal != null ? `${numTR(n.kcal)} kcal` : `<span class="meta">${macros || n.steps != null ? "kcal yok" : "sadece not"}</span>`}</span></span>
+          <span class="nut-top"><b>${weekday(n.date)}, ${fmtDate(n.date)}${onTarget(n) ? ` <span class="hit" title="Hedefte">✓</span>` : ""}</b><span>${n.kcal != null ? `${numTR(n.kcal)} kcal` : `<span class="meta">${N_FIELDS.some((f) => n[f] != null) ? "kcal yok" : "sadece not"}</span>`}</span></span>
           ${sub.some(Boolean) ? `<span class="nut-sub"><span>${sub[0]}</span><span>${sub[1]}</span></span>` : ""}
           ${notes.length ? `<span class="nut-notes">${notes.map(esc).join(" · ")}</span>` : ""}</button>`;
       }).join("") + `<p class="hint spaced">Bir güne dokununca o gün yukarıda açılır.</p>`
@@ -1237,6 +1238,8 @@ function renderNutrition() {
 async function saveNutrition() {
   const date = $("#n-date").value;
   if (!date) return;
+  const slept = num($("#n-sleep_h").value);
+  if (slept != null && (slept < 0 || slept > 24)) return toast("Uykuyu saat olarak yaz, ör. 6,5");
   const row = { ...(nutRow(date) || {}), id: "n-" + date, date };
   for (const f of N_FIELDS) row[f] = num($("#n-" + f).value);
   if (hasData(row)) await save("nutrition", row);
@@ -1260,25 +1263,26 @@ function renderTip() {
 
 // ---------- daily targets ----------
 const onTarget = (n, pr = profile()) => pr.target_kcal && n.kcal != null && Math.abs(n.kcal - pr.target_kcal) <= pr.target_kcal * 0.1 && (!pr.target_protein || (n.protein_g || 0) >= pr.target_protein * 0.9);
-// the summary card on the band: calories as a ring, macros as bars, steps; follows the fields as they are typed
+// the summary card on the band: calories as a ring, macros as bars, steps and sleep; follows the fields as they are typed
 function renderTargets() {
   const pr = profile(), date = $("#n-date").value;
   const v = (f) => num($("#n-" + f).value);
-  const kcal = v("kcal"), steps = v("steps");
+  const kcal = v("kcal"), steps = v("steps"), slept = v("sleep_h");
   const tr = (x) => Math.round(x).toLocaleString("tr-TR");
   const pctOf = (val, t) => (t ? Math.min(100, Math.round(((val || 0) / t) * 100)) : 0);
   const macro = (cls, label, val, target) => `<div class="${cls}"><div class="macro-top"><span>${label}</span><b>${val != null ? tr(val) : "–"}${target ? ` / ${tr(target)}` : ""} g</b></div>
     <span class="bar"><i class="${target && val > target * 1.1 ? "over" : ""}" style-w="${target ? pctOf(val, target) : val ? 100 : 0}"></i></span></div>`;
   const left = pr.target_kcal && kcal != null ? pr.target_kcal - kcal : null;
   const from = shiftDate(date || today(), -6);
-  const wk = cache.nutrition.filter((n) => n.steps != null && n.date >= from && n.date <= (date || today()));
-  const stepAvg = wk.length ? wk.reduce((a, n) => a + n.steps, 0) / wk.length : null;
+  const avg7 = (f) => { const wk = cache.nutrition.filter((n) => n[f] != null && n.date >= from && n.date <= (date || today())); return wk.length ? wk.reduce((a, n) => a + n[f], 0) / wk.length : null; };
+  const stepAvg = avg7("steps"), sleepAvg = avg7("sleep_h");
   $("#n-sum").innerHTML = `<div class="day-sum">
       <div class="ring kcal-ring ${pr.target_kcal && kcal != null && Math.abs(kcal - pr.target_kcal) <= pr.target_kcal * 0.1 ? "done" : ""}">${ringSvg(pr.target_kcal ? (kcal || 0) / pr.target_kcal : kcal ? 1 : 0, 10)}
         <span><b>${kcal != null ? tr(kcal) : "–"}</b><small>${pr.target_kcal ? `/ ${tr(pr.target_kcal)} kcal` : "kcal"}</small></span></div>
       <div class="macros">${macro("m-prot", "Protein", v("protein_g"), pr.target_protein)}${macro("m-carb", "Karb.", v("carb_g"), pr.target_carb)}${macro("m-fat", "Yağ", v("fat_g"), pr.target_fat)}</div>
     </div>
     <div class="sum-foot"><span>Adım <b>${steps != null ? tr(steps) : "–"}</b></span><span>${stepAvg != null ? `7 gün ort. <b>${tr(stepAvg)}</b>` : ""}</span></div>
+    ${slept != null || sleepAvg != null ? `<div class="sum-foot more"><span>Uyku <b>${slept != null ? `${numTR(slept, 2)} sa` : "–"}</b></span><span>${sleepAvg != null ? `7 gün ort. <b>${numTR(sleepAvg, 1)} sa</b>` : ""}</span></div>` : ""}
     ${pr.target_kcal
       ? `<div class="sum-goal"><span>${pr.goal ? `Hedef: <b>${esc(pr.goal)}</b>` : "Kendi hedefin"}${left != null ? ` · ${left >= 0 ? `<b>${tr(left)} kcal</b> kaldı` : `<b>${tr(-left)} kcal</b> fazla`}` : ""}</span>${goalEditOpen ? "" : `<button type="button" class="sum-edit" data-nt="edit">Değiştir</button>`}</div>`
       : `<div class="sum-goal"><span>Günlük hedef yok.</span>${goalEditOpen ? "" : `<button type="button" class="sum-edit" data-nt="edit">Hedef koy</button>`}</div>`}`;
@@ -1765,6 +1769,7 @@ function renderProgress() {
   card("#p-badges", renderBadges);
   card("#p-metric-chart", renderMetricCharts); // toggle chips, one small chart per selected metric (units and scales differ)
   card("#p-steps-chart", renderStepsChart);
+  card("#p-sleep-chart", renderSleepChart);
   card("#p-kcal-chart", renderKcalChart);
 }
 // one failing card must not blank the ones below it
@@ -1775,25 +1780,28 @@ function card(sel, render) {
   }
 }
 // one value per day over the selected period; long periods are read week by week
-function renderDaily(el, field, { unit, weekly, bars, minSpan, refs, bands, empty }) {
+function renderDaily(el, field, { unit, dec = 0, weekly, bars, minSpan, refs, bands, empty }) {
   const all = cache.nutrition.filter((n) => n[field] != null).sort((a, b) => a.date.localeCompare(b.date)).map((n) => [n.date, n[field]]);
   const pts = inRange(all);
   if (!pts.length) { el.innerHTML = `<div class="empty">${all.length ? "Bu dönemde veri yok." : empty}</div>`; return; }
-  const avg = Math.round(pts.reduce((a, p) => a + p[1], 0) / pts.length), byWeek = spanDays(pts) > weekly;
-  const head = `<div class="mini-head"><span>${bars ? `<i class="sw avg"></i>` : ""}Günde ortalama</span><span><b>${numTR(avg)} ${unit}</b> <em>${pts.length} gün</em></span></div>`;
+  const avg = Number((pts.reduce((a, p) => a + p[1], 0) / pts.length).toFixed(dec)), byWeek = spanDays(pts) > weekly;
+  const head = `<div class="mini-head"><span>${bars ? `<i class="sw avg"></i>` : ""}Günde ortalama</span><span><b>${numTR(avg, dec)} ${unit}</b> <em>${pts.length} gün</em></span></div>`;
   el.innerHTML = head + `<div class="chart"></div>`;
   const wk = weeklyAvg(pts), info = Object.fromEntries(wk.map((w) => [w[0], w]));
   const kind = bars ? "bars" : "line";
   const series = byWeek ? [{ points: wk, cls: "l1", kind, dots: true, gap: 14, ends: !bars, label: "Haftalık ortalama" }]
     : bars ? [{ points: pts, cls: "l1", kind, label: "Günlük", short: "" }]
     : [{ points: pts, cls: "l2", kind: "points", label: "Günlük", short: "" }, { points: inRange(movingAvg(all)), cls: "l1", label: "7 günlük ortalama", short: "7 gün ort.", gap: 7, ends: true }];
-  lineChart(el.querySelector(".chart"), series, { dec: 0, unit: ` ${unit}`, minSpan, bands, barDays: byWeek ? 7 : 1,
+  lineChart(el.querySelector(".chart"), series, { dec: byWeek ? dec : dec && 2, unit: ` ${unit}`, minSpan, bands, barDays: byWeek ? 7 : 1,
     refs: refs || [{ v: avg }],
-    read: byWeek ? (d) => `<span>${weekLabel(d)}</span> günde <b>${numTR(info[d][1])} ${unit}</b> (${info[d][2]} gün)` : null,
+    read: byWeek ? (d) => `<span>${weekLabel(d)}</span> günde <b>${numTR(info[d][1], dec)} ${unit}</b> (${info[d][2]} gün)` : null,
     caption: byWeek ? `Her ${bars ? "sütun" : "nokta"} bir haftanın günlük ortalaması.` : "" });
 }
 function renderStepsChart() {
   renderDaily($("#p-steps-chart"), "steps", { unit: "adım", weekly: 45, bars: true, empty: "Henüz adım girilmemiş. Günlük sekmesinden girebilirsin." });
+}
+function renderSleepChart() {
+  renderDaily($("#p-sleep-chart"), "sleep_h", { unit: "sa", dec: 1, weekly: 45, bars: true, empty: "Henüz uyku girilmemiş. Günlük sekmesinden girebilirsin." });
 }
 function renderKcalChart() {
   const goal = profile().target_kcal;
@@ -2078,10 +2086,10 @@ function renderSummary() {
   const order = (g) => MUSCLE_GROUPS.indexOf(g) + 1 || 99;
   const groups = [...new Set([...Object.keys(done), ...Object.keys(planned)])].sort((a, b) => order(a) - order(b));
   const nut = cache.nutrition.filter((n) => inRangeDate(n.date));
-  const avg = (f) => { const v = nut.filter((n) => n[f] != null).map((n) => n[f]); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null; };
-  const kcal = avg("kcal"), prot = avg("protein_g"), steps = avg("steps");
+  const avg = (f, k = 1) => { const v = nut.filter((n) => n[f] != null).map((n) => n[f]); return v.length ? Math.round((v.reduce((a, b) => a + b, 0) / v.length) * k) / k : null; };
+  const kcal = avg("kcal"), prot = avg("protein_g"), steps = avg("steps"), slept = avg("sleep_h", 10);
   const ton = vol / 1000;
-  const food = [kcal && `${kcal.toLocaleString("tr-TR")} kcal`, prot && `${prot} g protein`, steps && `${steps.toLocaleString("tr-TR")} adım`].filter(Boolean);
+  const food = [kcal && `${kcal.toLocaleString("tr-TR")} kcal`, prot && `${prot} g protein`, steps && `${steps.toLocaleString("tr-TR")} adım`, slept && `${numTR(slept, 1)} sa uyku`].filter(Boolean);
   box.innerHTML = `
     <div class="stats">
       <div><b>${dates.size}</b><span>antrenman</span></div>

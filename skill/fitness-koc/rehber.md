@@ -87,6 +87,13 @@ Seçim ilkeleri:
   [Bell 2023] https://doi.org/10.1186/s40798-023-00633-0 · [Coleman 2024] https://doi.org/10.7717/peerj.16777
 - **Uyku:** Yetişkinlere gecede en az 7 saat öneriliyor. Diyet sırasında uyku kısıtlanınca verilen kilonun daha büyük kısmı yağsız kütleden gidiyor.
   [Watson 2015] https://doi.org/10.5665/sleep.4716 · [Nedeltcheva 2010] https://doi.org/10.7326/0003-4819-153-7-201010050-00006
+- **Az uyku ve direnç antrenmanı:** Kısa uykuyla kas kazanımını uzun süre izleyen iyi bir çalışma bulunamadı (2026-12). Eldekiler: 10 haftalık pilotta
+  uyku eğitimi alan grup benzer yağsız kütle (1,7 vs 1,3 kg, fark anlamsız) ama daha çok yağ kaybı elde etti (23 antrenmansız erkek). Art arda kısa uyku çok
+  eklemli hareketlerde gücü düşürebilir, tek eklemlilerde düşürmüyor. 5 gece 4 saat yatakta kalmak kas protein sentezini düşürdü, egzersizle
+  bu düşüş görülmedi. Cut'ta etki daha belirgin: 5,5 saatlik uykuda yağsız kütle kaybı %60 arttı (10 kilolu kişi, 14 gün, antrenmansız).
+  Kişi alıştığını sanabilir: 2 hafta 6 saat yatakta kalanlarda bilişsel performans düşmeye devam ederken uykululuk hissi az arttı.
+  [Jåbekk 2020] https://doi.org/10.23736/S0022-4707.20.10136-1 · [Knowles 2018] https://doi.org/10.1016/j.jsams.2018.01.012 ·
+  [Saner 2020] https://doi.org/10.1113/JP278828 · [Nedeltcheva 2010] · [Van Dongen 2003] https://doi.org/10.1093/sleep/26.2.117
 - **Stres:** Kronik psikolojik stres, ağır antrenmandan sonra kas işlevinin toparlanmasını yavaşlatıyor.
   [Stults-Kolehmainen 2014] https://doi.org/10.1519/jsc.0000000000000335
 - **Bileşik hareketlerin yorgunluğu:** Ağır squat ve deadlift gibi hareketlerin daha fazla yorgunluk yarattığı ve tükenişe yakınlıkla toparlanmanın uzadığı iyi biliniyor. Programda bu hareketleri ayrı günlere koy, arka arkaya getirme, hedef RIR'ı 2–3'te tut. Hacmin bir kısmını daha az yorucu varyasyonlara (hack squat, leg press, RDL) kaydır. Kullanıcının verisinde `analiz.py yorgunluk` bunun etkisini ölçer.
@@ -123,8 +130,22 @@ Seçim ilkeleri:
   [Tinline-Goodfellow 2020] https://doi.org/10.3389/fnut.2020.00055 · [Tagawa 2020] https://doi.org/10.1093/nutrit/nuaa104
 - **Cut hızı:** Haftada vücut ağırlığının %0.5–1'i.
   [Helms 2014b] https://doi.org/10.1186/1550-2783-11-20
+- **Cut'ta yağsız kütle ve güç:** Enerji açığı direnç antrenmanıyla yağsız kütle kazanımını engelliyor (~500 kcal/gün açıkta kazanım sıfıra
+  iniyor), güç artışını ise belirgin bozmuyor. Yani cut'ta ağırlıklar artarken yağsız kütlenin artmaması beklenen durum; korumak için açığı 500 kcal'in altında tut.
+  [Murphy 2022] https://doi.org/10.1111/sms.14075
+- **Yağsız kütle kas demek değildir:** Su, glikojen, organlar ve yağ dokusunun yağsız kısmı da içindedir. Yaygın modelde yağ dokusunun %15'i
+  yağsızdır; bu yüzden 1 kg yağ kaybı, hiç kas gitmeden yağsız kütleyi ~0,18 kg düşürür (DXA için kurulmuş model, kişide kaba tahmin). Glikojen 3–4 katı
+  suyla depolanır, diyet başında ve sonunda ölçümü oynatır. Navy yönteminde 1 cm bel ya da boyun farkı tahmini ~0,6 kg kaydırır; tek ölçümle değil, haftalar arası ortalamayla yorumla.
+  [Abe 2019] https://doi.org/10.1007/s40279-018-1020-3 · [Abe 2020] https://doi.org/10.14283/jfa.2019.34 · [Kreitzman 1992] https://doi.org/10.1093/ajcn/56.1.292S
 - **Bulk:** Yağ kazanımını sınırlamak için ılımlı kalori fazlası ve yavaş kilo artışı (antrenman yaşı arttıkça daha yavaş).
   [Iraki 2019] https://doi.org/10.3390/sports7070154
+- **Fazlanın büyüklüğü:** 8 haftalık çalışmada (17 antrenmanlı kişi) kilonun hızlı artması esas olarak yağı artırdı, kas kalınlığına belirgin ek katkısı
+  görülmedi. Küçük örneklem. Hedef hız orta seviye için haftada vücut ağırlığının ~%0,25–0,5'i, ileri seviyede daha yavaş.
+  [Helms 2023] https://doi.org/10.1186/s40798-023-00651-y · [Iraki 2019]
+- **Gerçekçi kas kazanımı ve FFMI:** Sağlıklı erkeklerde direnç antrenmanı çalışmalarının ortalama kazanımı ~1,5 kg (111 çalışma, süreleri farklı); yaş sonucu
+  açıklamadı. FFMI (yağsız kütle ÷ boy²) genç erkeklerde ortanca 18,9 ve erkeklerde yaşla değişmiyor; steroid kullanmayan sporcularda üst sınır ~25
+  (öncü bulgu). Yöntemler farklı olduğundan (BIA, Navy) kişisel FFMI kaba kıyastır. En iyi tahmin kişinin kendi önceki bulk'ındaki yağsız kütle payıdır.
+  [Benito 2020] https://doi.org/10.3390/ijerph17041285 · [Schutz 2002] https://doi.org/10.1038/sj.ijo.0802037 · [Kouri 1995] https://doi.org/10.1097/00042752-199510000-00003
 - **Takviye:** Kreatin monohidrat 3–5 g/gün, güvenli ve etkili. Kafein antrenmandan ~60 dk önce 3–6 mg/kg.
   [Kreider 2017] https://doi.org/10.1186/s12970-017-0173-z · [Guest 2021] https://doi.org/10.1186/s12970-020-00383-4
 - **Omega-3, D vitamini, magnezyum ve kas kütlesi:** Omega-3, plaseboya göre yağsız kütleyi anlamlı artırmadı (11 çalışma, meta-analiz). D vitamini, kan düzeyi >25 nmol/L olan yetişkinlerde kas gücünü değiştirmedi; eksiklikte (<25) kalça kas gücünde büyük artış (2 çalışma, az veri). Plasebo kontrollü RCT meta-analizi D vitamininin kas sağlığına yararını desteklemedi. Magnezyum, sporcu ve aktif kişilerde kas gücü/gücü artırmadı; fayda yaşlı ve eksikliği olanlarda. Pratik: bu takviyeler eksiklik yoksa kas kazanımını artırmaz; eksiklik tahlille saptanır, düzeltme hekimle.

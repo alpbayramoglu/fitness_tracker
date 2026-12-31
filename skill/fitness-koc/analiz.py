@@ -337,9 +337,9 @@ class Data:
         return out
 
     def minutes(self, ds):
-        """First set to last set. None when the sets were typed in afterwards."""
-        t = [s["created_at"] for s in self.sets if s["date"] == ds and s.get("created_at")]
-        m = (max(t) - min(t)) / 60000 if len(t) >= 5 else 0
+        """First set to last set, without breaks over 30 minutes (interrupted, or typed in later). None when it cannot be measured."""
+        t = sorted(s["created_at"] for s in self.sets if s["date"] == ds and s.get("created_at"))
+        m = sum(g for g in ((b - a) / 60000 for a, b in zip(t, t[1:])) if g <= 30) if len(t) >= 5 else 0
         return round(m) if 10 <= m <= 240 else None
 
     def current_program(self):
@@ -594,6 +594,11 @@ def cmd_beslenme(D, win):
     t = trend(w)
     kcal_rows = [n for n in nut if n.get("kcal")]
     kcal, prot = avg("kcal"), avg("protein_g")
+    # hours of the night before; complete on the export day too
+    slept = [(n["date"], n["sleep_h"]) for n in D.d["nutrition"] if win.has(n["date"]) and n.get("sleep_h") is not None]
+    sleep_wk = {}
+    for d, h in slept:
+        sleep_wk.setdefault(week_key(d), []).append(h)
     maint = band = None
     if kcal and t and len(w) >= 4 and t["gun"] >= 14 and len(kcal_rows) >= 7:
         maint = round((kcal - t["hafta"] * 1100) / 10) * 10  # 7700 kcal per kg, per day of the week
@@ -615,6 +620,8 @@ def cmd_beslenme(D, win):
     return {"donem": win.info(), "kalori_kayitli_gun": len(kcal_rows), "ortalama_kcal": kcal, "ortalama_protein_g": prot,
             "protein_g_kg": round(prot / kg[1], 2) if prot and kg else None, "protein_g_yagsiz_kg": round(prot / lean, 2) if prot and lean else None,
             "ortalama_adim": avg("steps"),
+            "uyku": {"ortalama_saat": round(statistics.mean(h for _, h in slept), 1), "gun": len(slept), "alti_saatten_az_gun": sum(1 for _, h in slept if h < 6),
+                     "hafta_hafta": [{"hafta": k, "gun": len(v), "saat": round(statistics.mean(v), 1)} for k, v in sorted(sleep_wk.items())]} if slept else None,
             "hafta_hafta": [{"hafta": k, "gun": len(v), "kcal": avg("kcal", v), "protein": avg("protein_g", v), "adim": avg("steps", v)} for k, v in sorted(weeks.items())],
             "kilo_son": {"tarih": kg[0], "kg": kg[1]} if kg else None,
             "bel_son": {"tarih": waist[-1][0], "cm": waist[-1][1]} if waist else None,
@@ -740,7 +747,7 @@ def cmd_yorgunluk(D, win):
     """Week by week load and performance (score against the exercise's own median in the window), plus the effect of heavy squat/deadlift days."""
     heavy_ex = {s["exercise_id"] for s in D.sets if is_heavy(s["name"])}
     heavy_days = sorted({s["date"] for s in D.sets if win.has(s["date"]) and s["exercise_id"] in heavy_ex})
-    rel, after, other = {}, [], []
+    rel, after, other, by_day = {}, [], [], {}
     for ex_id in D._by_ex:
         hist = [h for h in D.sessions(ex_id) if win.has(h["tarih"]) and h["skor"]]
         if len(hist) < 3:
@@ -749,6 +756,7 @@ def cmd_yorgunluk(D, win):
         for h in hist:
             r = h["skor"] / med
             rel.setdefault(week_key(h["tarih"]), []).append(r)
+            by_day.setdefault(h["tarih"], []).append(r)
             if ex_id not in heavy_ex:  # the heavy lifts themselves are not the outcome
                 (after if any(0 < gap(x, h["tarih"]) <= 3 for x in heavy_days) else other).append(r)
     weeks = []
@@ -757,7 +765,7 @@ def cmd_yorgunluk(D, win):
         ss = [s for s in D.sets if s["date"] >= max(k, win.since) and s["date"] <= min(shift(k, 6), win.until)]
         rirs = [s["rir"] for s in ss if s.get("rir") is not None]
         weeks.append({"hafta": k, "seans": len({s["date"] for s in ss}), "set": len(ss), "rir": round(statistics.mean(rirs), 1) if rirs else None,
-                      "performans": round((statistics.mean(rel[k]) - 1) * 100, 1) if rel.get(k) else None,
+                      "performans": round((statistics.median(rel[k]) - 1) * 100, 1) if rel.get(k) else None,
                       **({"eksik_hafta": True} if k < win.since or shift(k, 6) > win.until else {})})
         k = shift(k, 7)
     full = [w for w in weeks if not w.get("eksik_hafta")]
@@ -772,13 +780,22 @@ def cmd_yorgunluk(D, win):
     down = [D.ex.get(i, {}).get("name") or "?" for i, x in state.items() if x == "düşüyor"]
     up = sum(1 for x in state.values() if x == "yükseliyor")
     enough = len(after) >= 6 and len(other) >= 6
+    # training days after a short night against the other training days; the split is the person's own median night
+    night = {n["date"]: n["sleep_h"] for n in D.d["nutrition"] if n.get("sleep_h") is not None}
+    days = [(night[d], statistics.median(v)) for d, v in by_day.items() if d in night]
+    mid = statistics.median(h for h, _ in days) if days else None
+    short, rest = [r for h, r in days if h < mid], [r for h, r in days if h >= mid]
+    slept_ok = len(short) >= 6 and len(rest) >= 6
     return {"donem": win.info(), "hafta_hafta": weeks,
             "deload_isaretleri": {"dusen_hareketler": down, "yukselen_hareket_sayisi": up, "son_hafif_haftadan_beri_hafta": since_light,
                                   "normal_hafta_set": usual},
             "agir_squat_deadlift": {"gun_sayisi": len(heavy_days), "sonraki_3_gun_seans": len(after), "diger_seans": len(other),
                                     "goreli_performans_farki_yuzde": round((statistics.mean(after) / statistics.mean(other) - 1) * 100, 1) if enough else None,
                                     "not": None if enough else "Ağır squat/deadlift günü yok ya da karşılaştırma için veri az."},
-            "yorum_icin_not": "performans: o haftaki setlerin, aynı hareketlerin dönem ortancasına göre yüzde farkı. Hareket sırası, makine ya da program "
+            "uyku_ve_performans": {"uykusu_kayitli_antrenman_gunu": len(days), "sinir_saat": mid, "kisa_uyku_gun": len(short), "diger_gun": len(rest),
+                                   "goreli_performans_farki_yuzde": round((statistics.mean(short) / statistics.mean(rest) - 1) * 100, 1) if slept_ok else None,
+                                   "not": "Eşlik eden fark, neden-sonuç değil; birkaç yüzde rastlantı olabilir." if slept_ok else "Karşılaştırma için iki grupta da en az 6 antrenman günü gerekir."} if days else None,
+            "yorum_icin_not": "performans: o haftaki hareketlerin, kendi dönem ortancalarına göre yüzde farkının ortancası (tek bir makine değişimi sonucu bozmaz). Hareket sırası, makine ya da program "
                               "değişimi de bu sayıyı oynatır. hafif hafta = normal set sayısının %60'ından azı (deload, tatil, hastalık)."}
 
 

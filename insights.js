@@ -69,7 +69,7 @@ function renderWeek() {
   const wNow = w.filter(([d]) => d >= from).map((p) => p[1]), wPrev = w.filter(([d]) => d >= prevFrom && d < from).map((p) => p[1]);
   const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
   const kg = w.length ? w[w.length - 1][1] : null;
-  const prot = avg("protein_g"), kcal = avg("kcal"), steps = avg("steps");
+  const prot = avg("protein_g"), kcal = avg("kcal"), steps = avg("steps"), slept = avg("sleep_h");
   const dW = mean(wNow) != null && mean(wPrev) != null ? Math.round((mean(wNow) - mean(wPrev)) * 10) / 10 : null;
   const st = streakInfo(dates);
   const cell = (v, l) => `<div><b>${v}</b><span>${l}</span></div>`;
@@ -77,6 +77,7 @@ function renderWeek() {
   if (kcal != null) lines.push(`Kalori ort. <b>${Math.round(kcal).toLocaleString("tr-TR")}</b>`);
   if (prot != null) lines.push(`protein <b>${Math.round(prot)} g</b>${kg ? ` (${dec(prot / kg)} g/kg)` : ""}`);
   if (steps != null) lines.push(`adım <b>${Math.round(steps).toLocaleString("tr-TR")}</b>`);
+  if (slept != null) lines.push(`uyku <b>${dec(slept)} sa</b>`);
   if (dW != null) lines.push(`kilo ortalaması önceki 7 güne göre <b>${signed(dW, " kg")}</b>`);
   const cw = typeof cardioWeek === "function" ? cardioWeek(from) : null;
   const cardioLine = cw ? `<p class="sum-line">Kardiyo: <b>${cw.n}</b> seans, ${cw.min} dk · haftalık 150 dakika önerisinin <b>%${Math.round((cw.eq / 150) * 100)}</b>'i${cw.kcal ? ` · ≈ ${cw.kcal.toLocaleString("tr-TR")} kcal` : ""}.</p>` : "";

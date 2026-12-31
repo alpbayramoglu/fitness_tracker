@@ -10,7 +10,7 @@ Hesap ve sunucu yok. Kayıtların sadece senin telefonunda durur, internetsiz de
 | Sekme | Ne yaparsın |
 |---|---|
 | **Antrenman** | Programlarını (PPL, Upper/Lower…) ve günlerini kurarsın. Harekete dokunup set girersin: kg, tekrar, RIR. Geçen seferin setleri ve bir sonraki kilo/tekrar önerisi görünür, dinlenme sayacı kendiliğinden başlar. Bir hareketi ⇄ ile muadiliyle değiştirebilirsin. Altta kardiyo: koşu, yürüyüş, bisiklet ve yüzme için süre ve mesafe; tempo, rekorlar ve tahmini kalori. |
-| **Günlük** | Kalori, protein, karbonhidrat, yağ, adım ve notlar. Kalori hesaplayıcı cut, koruma ya da bulk hedefi önerir. |
+| **Günlük** | Kalori, protein, karbonhidrat, yağ, adım, uyku süresi ve notlar. Kalori hesaplayıcı cut, koruma ya da bulk hedefi önerir. |
 | **Ölçüler** | Kilo ve çevre ölçüleri. Bel ve boyundan yağ oranı otomatik hesaplanır (Navy yöntemi). Ön, yan ve arka ilerleme fotoğrafları. |
 | **İlerleme** | Son 7 günün karnesi, hedefler, takvim, dönem özeti, cut/bulk dönemleri, hareket gelişimi, vücut kompozisyonu, grafikler ve rozetler. |
 | **Ayarlar** | Profil, tema, yedekleme ve sürüm notları. |

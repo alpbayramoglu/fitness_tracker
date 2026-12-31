@@ -1,8 +1,9 @@
 "use strict";
 
 // keep in step with VERSION in sw.js; add a CHANGELOG entry for every release the user would notice
-const APP_VERSION = 61;
+const APP_VERSION = 62;
 const CHANGELOG = [
+  { v: 62, date: "2026-12-31", added: ["Vücut ölçüleri: Yağsız kütle grafiği. Kilo ve yağ oranından hesaplanır, ayrıca ölçü girmen gerekmez"] },
   { v: 61, date: "2026-12-31", added: ["Günlük: kendi kalori ve makro hedefini elle yazabilirsin (Hedef koy)", "Dönemler: hedef hız (kg/hafta). Kart yolunda mı, hızlı mı, yavaş mı olduğunu ve bitiş tarihindeki tahmini kiloyu gösterir; bitiş ileri bir tarih olabilir", "Takvim: ‹ › ile eski aylara git", "Hareket gelişimi: pull-up ve dips vücut ağırlığınla, ağırlıksız hareketler tekrar sayısıyla izlenir", "Gün ekranı: o gün programın dışında yaptığın hareketler de listelenir", "Grafikler: ilk, son ve en iyi değer grafiğin üstünde yazar; hedefin kesik çizgiyle, dönemlerin (cut, bulk) adıyla görünür"],
     changed: ["Adım grafiği sütun oldu; uzun aralıklarda adım ve kalori haftalık ortalamayla gösterilir", "Kilo grafiği: tartı değerleri nokta, 7 günlük ortalama çizgi", "Grafiklerde günlük noktalar koyulaştı, yazılar büyüdü; küçük ölçüm farkları artık uçurum gibi görünmez", "Sol–sağ ve yağ–yağsız kütle renkleri renk körlüğünde de ayrılır", "Haftalık seri takvim haftasına göre sayılır; artık günden güne değişmez", "Başka bir günden birkaç set yapınca antrenman o güne geçmez; hareketlerin çoğu hangi gündense onda kalır", "İlerleme çok daha hızlı açılır, setler daha hızlı kaydedilir", "Günlük: son kayıtlar iki satır; ondalıklar her yerde virgüllü", "Vücut kompozisyonu: yağsız kütle kaybı artık yeşil görünmez; haftalık hız iki ondalıklı"],
     fixed: ["Not ekleyince kaydedilmemiş set ya da kalori değerleri siliniyordu", "\"Seti kaydet\"e çift dokununca set iki kez kaydediliyordu", "Bir dönemde ağırlıksız hareket öne çıkınca İlerleme'nin alt yarısı boş kalabiliyordu", "Kayıt başarısız olursa artık uyarı çıkar; veritabanı bağlantısı koparsa kendisi yeniden bağlanır", "Eski bir kardiyo kaydını düzeltince yeni kayıt da o tarihe yazılıyordu", "Kardiyo grafiğinde tempo 6,5 gibi ondalık yazıyordu; artık 6:32 ve yukarı = daha hızlı"] },
@@ -1799,11 +1800,16 @@ function renderKcalChart() {
   renderDaily($("#p-kcal-chart"), "kcal", { unit: "kcal", weekly: 120, minSpan: 600, bands: phaseBands(), refs: goal ? [{ v: goal, label: `Bugünkü hedef ${numTR(goal)}` }] : [], empty: "Henüz kalori girilmemiş. Günlük sekmesinden girebilirsin." });
 }
 
+const LEAN = "calc-lean";
 function metricItems() {
   const has = new Set(cache.measurements.filter((m) => m.value != null).map((m) => m.metric_id));
   const g = metricGroups();
+  const singles = g.singles.filter((m) => has.has(m.id)).map((m) => ({ key: m.id, label: m.name, unit: m.unit, ids: [m.id] }));
+  // lean mass is not measured but calculated, so it has no row in metrics; it sits right after body fat
+  if (bodyCompSeries().lean.length) singles.splice(singles.findIndex((i) => i.key === "metric-body_fat") + 1 || singles.length, 0,
+    { key: LEAN, label: "Yağsız kütle", unit: "kg", ids: [LEAN], note: "Kilo ve yağ oranından hesaplanır. Tek ölçüm oynaktır, eğilime bak." });
   return [
-    ...g.singles.filter((m) => has.has(m.id)).map((m) => ({ key: m.id, label: m.name, unit: m.unit, ids: [m.id] })),
+    ...singles,
     ...g.pairs.filter((pr) => has.has(pr.left.id) || has.has(pr.right.id))
       .map((pr) => ({ key: `pair:${pr.left.id}|${pr.right.id}`, label: pr.label, unit: pr.left.unit, ids: [pr.left.id, pr.right.id], pair: true })),
   ];
@@ -1832,7 +1838,7 @@ function renderMetricCharts() {
   const el = $("#p-metric-chart");
   if (!items.length) { el.innerHTML = `<div class="empty">Henüz ölçü girilmemiş. Ölçüler sekmesinden ilk ölçünü gir.</div>`; return; }
   const [mFrom, mTo] = crDates();
-  const every = (mid) => cache.measurements.filter((m) => m.metric_id === mid && m.value != null).sort((a, b) => a.date.localeCompare(b.date)).map((m) => [m.date, m.value]);
+  const every = (mid) => mid === LEAN ? bodyCompSeries().lean : cache.measurements.filter((m) => m.metric_id === mid && m.value != null).sort((a, b) => a.date.localeCompare(b.date)).map((m) => [m.date, m.value]);
   const cut = (pts) => pts.filter((p) => p[0] >= mFrom && p[0] <= mTo);
   const chosen = items.filter((i) => sel.includes(i.key));
   // each metric gets its own small chart and its own scale: kilo and bel never share an axis
@@ -1854,7 +1860,7 @@ function renderMetricCharts() {
       series = weight ? weightSeries(every(it.ids[0]), cut) : [{ points: pts[0], cls: "l1", short: "", label: it.label, dots: true, ends: true }];
     }
     box.innerHTML = `<div class="mini-head"><span>${esc(it.label)}</span><span>${head}</span></div><div class="chart"></div>`;
-    lineChart(box.querySelector(".chart"), series, { h: weight ? 200 : 160, unit, dec: 1, idle, minSpan: MIN_SPAN[it.unit], bands: weight ? phaseBands() : null,
+    lineChart(box.querySelector(".chart"), series, { h: weight || it.key === LEAN ? 200 : 160, unit, dec: 1, idle, minSpan: MIN_SPAN[it.unit], bands: weight || it.key === LEAN ? phaseBands() : null, caption: it.note,
       refs: goal ? [{ v: goal.target, label: `Hedef ${numTR(goal.target, 1)}${unit}` }] : [] });
   });
 }

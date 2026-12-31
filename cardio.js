@@ -128,11 +128,14 @@ function drawCardioChart() {
   const el = $("#c-chart");
   if (!el) return;
   const k = CARDIO[C.kind];
+  // pace is kept in seconds and written as 6:32; faster is always up
   const pts = cardioList(C.kind).filter((c) => c.duration_s && c.distance).reverse().map((c) => [c.date,
-    k.speed ? Math.round((c.distance / (c.duration_s / 3600)) * 10) / 10 : k.pace === "100m" ? Math.round((c.duration_s / (c.distance / 100) / 60) * 100) / 100 : Math.round((c.duration_s / c.distance / 60) * 100) / 100]);
+    k.speed ? Math.round((c.distance / (c.duration_s / 3600)) * 10) / 10 : Math.round(c.duration_s / (k.pace === "100m" ? c.distance / 100 : c.distance))]);
   if (pts.length < 2) { el.innerHTML = ""; return; }
-  lineChart(el, [{ points: pts, cls: "c0", dots: true, label: k.speed ? "Hız (km/sa)" : k.pace === "100m" ? "Tempo (dk / 100 m)" : "Tempo (dk / km)" }],
-    { from: pts[0][0], to: today(), legend: true, h: 160, caption: k.speed ? "Yukarı = daha hızlı." : "Aşağı = daha hızlı." });
+  const label = k.speed ? "Hız (km/sa)" : k.pace === "100m" ? "Tempo (dk / 100 m)" : "Tempo (dk / km)";
+  lineChart(el, [{ points: pts, cls: "l1", dots: true, ends: true, label, short: "" }],
+    { from: pts[0][0], to: today(), h: 180, ...(k.speed ? { minSpan: 4 } : { fmt: mmss, invert: true, steps: [5, 10, 15, 30, 60, 120, 300, 600], minSpan: 60 }), read: (d) => { const r = cardioList(C.kind).find((x) => x.date === d && x.duration_s && x.distance); return `<span>${dayLabel(d)}</span> <b>${paceText(r)}</b> · ${distText(r)}`; },
+      caption: `${label}. Yukarı = daha hızlı.` });
 }
 function readCardioForm() {
   const n = (id) => num($("#" + id)?.value);
@@ -154,6 +157,7 @@ async function saveCardio() {
   const old = C.edit ? cache.cardio.find((x) => x.id === C.edit) : null;
   await save("cardio", { ...(old || {}), ...c, id: old?.id || uid(), date: old ? (W.date || old.date) : W.date, created_at: old?.created_at || Date.now() });
   toast(C.edit ? "Güncellendi" : `${CARDIO[C.kind].name} kaydedildi`);
+  if (C.edit) W.date = today(); // the form is for a new record again
   C.edit = null;
   renderWorkout();
 }
@@ -165,8 +169,8 @@ $("#w-root").addEventListener("click", async (ev) => {
   const a = el.dataset.cact;
   if (a === "open") { C.kind = el.dataset.kind; C.edit = null; W.date = today(); return go("cardio"); }
   if (a === "save") return saveCardio();
-  if (a === "cancel") { C.edit = null; return renderWorkout(); }
-  if (a === "del") { ev.stopPropagation(); if (confirm("Bu kayıt silinsin mi?")) { await remove("cardio", el.dataset.id); if (C.edit === el.dataset.id) C.edit = null; renderWorkout(); } return; }
+  if (a === "cancel") { C.edit = null; W.date = today(); return renderWorkout(); }
+  if (a === "del") { ev.stopPropagation(); if (confirm("Bu kayıt silinsin mi?")) { await remove("cardio", el.dataset.id); if (C.edit === el.dataset.id) { C.edit = null; W.date = today(); } renderWorkout(); } return; }
   if (a === "edit") { const c = cache.cardio.find((x) => x.id === el.dataset.id); if (c) { C.edit = c.id; W.date = c.date; renderWorkout(); window.scrollTo({ top: 0, behavior: "smooth" }); } }
 });
 $("#w-root").addEventListener("input", (ev) => { if (ev.target.closest(".cardio-form") || ev.target.id === "c-note") renderCardioLive(); });

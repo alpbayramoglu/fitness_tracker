@@ -1,8 +1,11 @@
 "use strict";
 
 // keep in step with VERSION in sw.js; add a CHANGELOG entry for every release the user would notice
-const APP_VERSION = 60;
+const APP_VERSION = 61;
 const CHANGELOG = [
+  { v: 61, date: "2026-12-31", added: ["Günlük: kendi kalori ve makro hedefini elle yazabilirsin (Hedef koy)", "Dönemler: hedef hız (kg/hafta). Kart yolunda mı, hızlı mı, yavaş mı olduğunu ve bitiş tarihindeki tahmini kiloyu gösterir; bitiş ileri bir tarih olabilir", "Takvim: ‹ › ile eski aylara git", "Hareket gelişimi: pull-up ve dips vücut ağırlığınla, ağırlıksız hareketler tekrar sayısıyla izlenir", "Gün ekranı: o gün programın dışında yaptığın hareketler de listelenir", "Grafikler: ilk, son ve en iyi değer grafiğin üstünde yazar; hedefin kesik çizgiyle, dönemlerin (cut, bulk) adıyla görünür"],
+    changed: ["Adım grafiği sütun oldu; uzun aralıklarda adım ve kalori haftalık ortalamayla gösterilir", "Kilo grafiği: tartı değerleri nokta, 7 günlük ortalama çizgi", "Grafiklerde günlük noktalar koyulaştı, yazılar büyüdü; küçük ölçüm farkları artık uçurum gibi görünmez", "Sol–sağ ve yağ–yağsız kütle renkleri renk körlüğünde de ayrılır", "Haftalık seri takvim haftasına göre sayılır; artık günden güne değişmez", "Başka bir günden birkaç set yapınca antrenman o güne geçmez; hareketlerin çoğu hangi gündense onda kalır", "İlerleme çok daha hızlı açılır, setler daha hızlı kaydedilir", "Günlük: son kayıtlar iki satır; ondalıklar her yerde virgüllü", "Vücut kompozisyonu: yağsız kütle kaybı artık yeşil görünmez; haftalık hız iki ondalıklı"],
+    fixed: ["Not ekleyince kaydedilmemiş set ya da kalori değerleri siliniyordu", "\"Seti kaydet\"e çift dokununca set iki kez kaydediliyordu", "Bir dönemde ağırlıksız hareket öne çıkınca İlerleme'nin alt yarısı boş kalabiliyordu", "Kayıt başarısız olursa artık uyarı çıkar; veritabanı bağlantısı koparsa kendisi yeniden bağlanır", "Eski bir kardiyo kaydını düzeltince yeni kayıt da o tarihe yazılıyordu", "Kardiyo grafiğinde tempo 6,5 gibi ondalık yazıyordu; artık 6:32 ve yukarı = daha hızlı"] },
   { v: 60, date: "2026-11-22", added: ["Antrenman: Son antrenmanlar listesi; dokununca o günün setlerini açar, düzeltebilirsin. Daha eski günler için tarih seçici"],
     changed: ["İlerleme: aralık seçimi aşağı kayarken ekranın üstünde kalır", "Set ekranı: Bugün sütununda sadece bugünün setleri; geçen seferin seti yanındaki sütunda", "Set ekranı: Geçmiş listesi bir önceki seansla başlar", "Program tablosundan açılan gün her zaman bugünün tarihiyle açılır"] },
   { v: 59, date: "2026-11-22", added: ["İlerleme: grafiğe dokununca o günün değeri grafiğin üstünde yazar", "Aralık seçeneklerine 1 ay eklendi"],
@@ -54,13 +57,24 @@ function openDb() {
   });
 }
 
-function tx(store, mode, fn) {
+// the browser may drop the connection while the app sits in the background: reopen once and repeat the same write
+async function tx(store, mode, fn) {
+  try {
+    return await runTx(store, mode, fn);
+  } catch (e) {
+    if (!/InvalidStateError|UnknownError/.test(e?.name) && !/connection/i.test(e?.message || "")) throw e;
+    db = await openDb();
+    return runTx(store, mode, fn);
+  }
+}
+function runTx(store, mode, fn) {
   return new Promise((resolve, reject) => {
     const t = db.transaction(store, mode);
     const s = t.objectStore(store);
     const out = fn(s);
     t.oncomplete = () => resolve(out && "result" in out ? out.result : undefined);
     t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error || new Error("Kayıt iptal edildi"));
   });
 }
 const getAll = (store) => tx(store, "readonly", (s) => s.getAll());
@@ -69,14 +83,19 @@ const putRaw = (store, row) => tx(store, "readwrite", (s) => s.put(row));
 const getMeta = (k) => tx("meta", "readonly", (s) => s.get(k));
 const setMeta = (k, v) => tx("meta", "readwrite", (s) => s.put(v, k));
 
-// in-memory cache of live (non-deleted) rows, refreshed after every write
+// in-memory cache of live (non-deleted) rows; a write reloads only the table it touched
 const cache = {};
-async function loadCache() {
-  for (const t of TABLES) {
+const stamps = {}; // table → updated_at of every row (deleted ones too), for the "aktarılmadı" counter
+let memo = {}; // lookups and heavy results derived from the cache, dropped on every reload
+const memoized = (key, fn) => (key in memo ? memo[key] : (memo[key] = fn()));
+async function loadCache(tables = TABLES) {
+  for (const t of tables) {
     const rows = await getAll(t);
     cache[t] = rows.filter((r) => !r.deleted);
+    stamps[t] = rows.map((r) => r.updated_at);
     if (t === "day_exercises") cache.dayItemsAll = rows;
   }
+  memo = {};
 }
 
 const putMany = (store, rows) => tx(store, "readwrite", (s) => { for (const r of rows) s.put(r); });
@@ -84,9 +103,16 @@ const putMany = (store, rows) => tx(store, "readwrite", (s) => { for (const r of
 async function save(table, row) {
   const full = { deleted: 0, ...row, updated_at: Date.now() };
   await putRaw(table, full);
-  await loadCache();
+  await loadCache([table]);
   updateBadge();
   return full;
+}
+async function saveMany(table, rows) {
+  if (!rows.length) return;
+  const now = Date.now();
+  await putMany(table, rows.map((r) => ({ deleted: 0, ...r, updated_at: now })));
+  await loadCache([table]);
+  updateBadge();
 }
 async function remove(table, id) {
   const row = await getOne(table, id);
@@ -163,7 +189,7 @@ const EXPORT_FORMAT = "fitness-export";
 async function unexportedCount() {
   const since = (await getMeta("lastExport")) || 0;
   let n = 0;
-  for (const t of TABLES) n += (await getAll(t)).filter((r) => r.updated_at > since && r.updated_at > 2).length;
+  for (const t of TABLES) for (const u of stamps[t] || []) if (u > since && u > 2) n++;
   return n;
 }
 
@@ -212,12 +238,8 @@ async function restoreFile(file) {
   if (!confirm("Yedekteki kayıtlar telefondakilerle birleştirilecek. Devam?")) return;
   let n = 0;
   for (const t of TABLES) {
-    const incoming = [];
-    for (const r of data.tables[t] || []) {
-      if (!r || typeof r.id !== "string") continue;
-      const local = await getOne(t, r.id);
-      if (!local || r.updated_at > local.updated_at) incoming.push(r);
-    }
+    const local = new Map((await getAll(t)).map((r) => [r.id, r.updated_at]));
+    const incoming = (data.tables[t] || []).filter((r) => r && typeof r.id === "string" && (!local.has(r.id) || r.updated_at > local.get(r.id)));
     await putMany(t, incoming);
     n += incoming.length;
   }
@@ -258,7 +280,7 @@ const today = () => {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 };
 const num = (v) => (v === "" || v == null || isNaN(Number(v)) ? null : Number(v));
-const fmt = (v) => (v == null ? "–" : Number.isInteger(v) ? String(v) : v.toFixed(1).replace(/\.0$/, ""));
+const fmt = (v, dec = 1) => (v == null ? "–" : Number.isInteger(v) ? String(v) : v.toFixed(dec).replace(/\.?0+$/, "").replace(".", ",")); // Turkish decimals, for display only
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const e1rm = (kg, reps, rir) => (kg && reps ? kg * (1 + (reps + (rir || 0)) / 30) : null);
 const byName = (a, b) => a.name.localeCompare(b.name, "tr");
@@ -271,8 +293,23 @@ function toast(msg) {
   toast.timer = setTimeout(() => t.classList.remove("show"), 2200);
 }
 
-const workoutById = () => Object.fromEntries(cache.workouts.map((w) => [w.id, w]));
-const exerciseById = () => Object.fromEntries(cache.exercises.map((e) => [e.id, e]));
+const workoutById = () => memoized("workouts", () => Object.fromEntries(cache.workouts.map((w) => [w.id, w])));
+const exerciseById = () => memoized("exercises", () => Object.fromEntries(cache.exercises.map((e) => [e.id, e])));
+const setById = () => memoized("sets", () => Object.fromEntries(cache.sets.map((s) => [s.id, s])));
+// exercise id → date → its sets in order
+const setIndex = () => memoized("setIndex", () => {
+  const wmap = workoutById(), out = {};
+  for (const s of cache.sets) { const d = wmap[s.workout_id]?.date; if (d) ((out[s.exercise_id] ||= {})[d] ||= []).push(s); }
+  for (const byDate of Object.values(out)) for (const list of Object.values(byDate)) list.sort((a, b) => a.set_no - b.set_no);
+  return out;
+});
+// date → every set logged that day
+const setsByDate = () => memoized("setsByDate", () => {
+  const wmap = workoutById(), out = {};
+  for (const s of cache.sets) { const d = wmap[s.workout_id]?.date; if (d) (out[d] ||= []).push(s); }
+  return out;
+});
+const setsOn = (date) => setsByDate()[date] || [];
 
 // ---------- navigation ----------
 const TITLES = { workout: "Antrenman", nutrition: "Günlük", measure: "Ölçüler", progress: "İlerleme", settings: "Ayarlar" };
@@ -367,6 +404,7 @@ async function noteAction(act, kind, i, input) {
   if (act === "note-add") {
     const v = input?.value.trim();
     if (!v) return input?.focus();
+    input.value = "";
     return saveNoteLines(kind, [...lines, v]);
   }
   if (act === "note-edit") {
@@ -388,21 +426,12 @@ const sortedDays = () => [...cache.days].sort((a, b) => (a.sort_order ?? 0) - (b
 const dayItems = (dayId) => cache.day_exercises.filter((i) => i.day_id === dayId).sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
 const dayItem = (dayId, exId) => cache.day_exercises.find((i) => i.day_id === dayId && i.exercise_id === exId);
 
-function setsFor(exId, date) {
-  const wmap = workoutById();
-  return cache.sets
-    .filter((s) => s.exercise_id === exId && wmap[s.workout_id] && wmap[s.workout_id].date === date)
-    .sort((a, b) => a.set_no - b.set_no);
-}
+const setsFor = (exId, date) => setIndex()[exId]?.[date] || [];
 // past sessions of an exercise before `beforeDate`, newest first
 function sessions(exId, beforeDate, limit = 99) {
   const wmap = workoutById();
-  const dates = new Set();
-  for (const s of cache.sets) {
-    const w = wmap[s.workout_id];
-    if (s.exercise_id === exId && w && w.date < beforeDate) dates.add(w.date);
-  }
-  return [...dates].sort().reverse().slice(0, limit).map((date) => ({ date, dayId: wmap[workoutId(date)]?.day_id, sets: setsFor(exId, date) }));
+  return Object.keys(setIndex()[exId] || {}).filter((d) => d < beforeDate).sort().reverse().slice(0, limit)
+    .map((date) => ({ date, dayId: wmap[workoutId(date)]?.day_id, sets: setsFor(exId, date) }));
 }
 const lastSession = (exId, beforeDate) => sessions(exId, beforeDate, 1)[0] || null;
 
@@ -503,12 +532,30 @@ function renderWorkout() {
   if (W.screen === "exercise" && !cache.exercises.some((e) => e.id === W.exId)) W.screen = "day";
   if (W.screen === "cardio" && (typeof renderCardio !== "function" || !C.kind)) W.screen = "days";
   const root = $("#w-root");
+  const draft = readDraft();
   root.innerHTML = W.screen === "days" ? renderDays() : W.screen === "day" ? renderDay() : W.screen === "cardio" ? renderCardio() : renderExercise();
   root.className = W.screen !== "days" && W.dayId ? dayTint(W.dayId) : "";
   updateHeader();
   if (W.screen === "exercise") prefillForm();
   if (W.screen === "day" && W.editMode) renderAddResults();
   if (W.screen === "cardio") afterCardioRender();
+  applyDraft(draft);
+}
+// what is typed but not saved yet (set values, a half-written note) must survive a re-render of the same screen
+const SET_INPUTS = ["#w-kg", "#w-reps", "#w-rir"];
+const setFormValues = () => SET_INPUTS.map((sel) => $(sel)?.value ?? "").join("|");
+const noteKey = () => [W.screen, W.dayId, W.screen === "exercise" ? W.exId : "", W.date].join("|");
+const setFormKey = () => [W.exId, W.date, W.editingSetId || "", setsFor(W.exId, W.date).length].join("|");
+let shown = {}; // keys and prefilled values of the screen on display
+function readDraft() {
+  const typed = $("#w-kg") && setFormValues();
+  return { ...shown, set: typed != null && typed !== shown.prefill ? typed : null, note: $("#w-root .note-input")?.value || "" };
+}
+function applyDraft(d) {
+  shown = { noteKey: noteKey(), setKey: $("#w-kg") ? setFormKey() : null, prefill: $("#w-kg") ? setFormValues() : null };
+  if (d.set != null && shown.setKey && d.setKey === shown.setKey) d.set.split("|").forEach((v, i) => { $(SET_INPUTS[i]).value = v; });
+  const note = $("#w-root .note-input");
+  if (note && d.note && d.noteKey === shown.noteKey) note.value = d.note;
 }
 
 // every workout day keeps its own color, in list order
@@ -595,7 +642,7 @@ function heatCard() {
   if (typeof workoutDates !== "function" || typeof streakInfo !== "function") return "";
   const wmap = workoutById(), t = today(), from = shiftDate(t, -6), dates = workoutDates(), st = streakInfo(dates);
   const sets = cache.sets.filter((x) => (wmap[x.workout_id]?.date || "") >= from).length;
-  return `<section class="hm-sec" aria-label="Son 7 gün"><p class="hm-line">Son 7 gün <b>${dates.filter((d) => d >= from).length}/${st.need}</b> antrenman, <b>${sets}</b> set. Seri <b>${st.run} hafta</b>.</p></section>`;
+  return `<section class="hm-sec" aria-label="Son 7 gün"><p class="hm-line">Son 7 gün <b>${dates.filter((d) => d >= from).length}</b> antrenman, <b>${sets}</b> set. Bu hafta <b>${st.cur}/${st.need}</b>, seri <b>${st.run} hafta</b>.</p></section>`;
 }
 // which day comes next in a program: today's if started, else the one after the last trained
 function nextDayOf(days, lastDone, todayDay) {
@@ -611,9 +658,9 @@ function volSpark(dayId) {
   for (const st of cache.sets) { const w = wmap[st.workout_id]; if (w?.day_id === dayId) vol[w.date] = (vol[w.date] || 0) + (st.weight_kg || 0) * (st.reps || 0); }
   const v = Object.keys(vol).sort().slice(-5).map((d) => vol[d]);
   if (v.length < 2) return "";
-  const lo = Math.min(...v), hi = Math.max(...v), span = hi - lo || 1;
-  const pts = v.map((x, i) => `${(2 + (i * 66) / (v.length - 1)).toFixed(1)},${(17 - ((x - lo) / span) * 14).toFixed(1)}`).join(" L");
-  return `<svg class="spark" viewBox="0 0 70 20" aria-hidden="true"><path d="M${pts}"/></svg>`;
+  const lo = Math.min(...v), hi = Math.max(...v), span = Math.max(hi - lo, hi * 0.15) || 1, mid = (lo + hi) / 2; // a 2% change is not a cliff
+  const pts = v.map((x, i) => [(3 + (i * 63) / (v.length - 1)).toFixed(1), (10 - ((x - mid) / span) * 13).toFixed(1)]);
+  return `<svg class="spark" viewBox="0 0 70 20" aria-hidden="true"><path d="M${pts.map((p) => p.join(",")).join(" L")}"/><circle cx="${pts[pts.length - 1][0]}" cy="${pts[pts.length - 1][1]}" r="2.6"/></svg>`;
 }
 // the current program as a table: one row per day, the next one to train underneath as a button
 function progTable(p, lastDone, todayDay) {
@@ -673,6 +720,14 @@ function renderDay() {
     </button>`;
   }).join("");
 
+  if (!W.editMode && w?.day_id === W.dayId) {
+    // the date belongs to this day but holds sets of exercises outside its plan: show them here, otherwise they are nowhere
+    const planned = new Set(items.map((i) => i.exercise_id));
+    const extra = [...new Set(setsOn(W.date).map((s) => s.exercise_id))].filter((id) => !planned.has(id) && exMap[id]);
+    if (extra.length) html += `<div class="field-label">Bu günün programı dışında</div>` + extra.map((id) => `<button type="button" class="ex-card" data-act="open-ex" data-id="${esc(id)}">
+      <div class="ex-top"><b>${esc(exMap[id].name)}</b></div><div class="meta">${setsFor(id, W.date).map(setShort).join(" · ")}</div></button>`).join("");
+  }
+
   if (W.editMode) {
     const swapping = W.swapId ? items.find((i) => i.id === W.swapId) : null;
     const inDay = new Set(items.map((i) => i.exercise_id));
@@ -697,16 +752,6 @@ function renderDay() {
     html += `<div class="card"><h2>Antrenman notları · ${dayWord(W.date)}</h2>${noteBlock("day", w?.notes)}</div>`;
   }
   return html;
-}
-
-// for an exercise that replaced another in the program: the old one's last session, as a starting point
-function prevBox(it) {
-  const oldId = it?.replaces;
-  const prev = oldId && lastSession(oldId, "9999");
-  if (!prev) return `<p class="hint">Bu hareket için önceki kayıt yok.</p>`;
-  const name = cache.exercises.find((e) => e.id === oldId)?.name || "";
-  return `<div class="last-box"><div class="meta">Henüz kayıt yok. Yerine geçtiği hareket: <b>${esc(name)}</b> · ${fmtDate(prev.date)}</div>
-    ${prev.sets.map((s) => `<div class="last-set"><span class="setno">${s.set_no}</span>${setText(s)}</div>`).join("")}</div>`;
 }
 
 function renderExercise() {
@@ -807,13 +852,25 @@ function prefillForm() {
 async function ensureWorkout() {
   const id = workoutId(W.date);
   const cur = await getOne("workouts", id);
-  const dayId = W.dayId || cur?.day_id || null; // logging outside a day keeps the date's existing day
+  let dayId = W.dayId || cur?.day_id || null; // logging outside a day keeps the date's existing day
+  // a date belongs to one day: a few sets borrowed from another day do not take it over, unless most exercises are from there
+  if (cur && !cur.deleted && cur.day_id && cur.day_id !== dayId && setsOn(W.date).length && cache.days.some((d) => d.id === cur.day_id)) {
+    const logged = new Set(setsOn(W.date).map((s) => s.exercise_id)).add(W.exId);
+    const fits = (id) => dayItems(id).filter((i) => logged.has(i.exercise_id)).length;
+    if (fits(cur.day_id) >= fits(dayId)) dayId = cur.day_id;
+  }
   if (!cur || cur.deleted || cur.day_id !== dayId) {
     await save("workouts", { notes: "", ...(cur || {}), id, date: W.date, day_id: dayId, deleted: 0 });
   }
 }
 
+let savingSet = false; // a double tap must not log the set twice
 async function addOrUpdateSet() {
+  if (savingSet) return;
+  savingSet = true;
+  try { await saveSetForm(); } finally { savingSet = false; }
+}
+async function saveSetForm() {
   const kg = num($("#w-kg").value), reps = num($("#w-reps").value), rir = num($("#w-rir").value);
   if (reps == null) return toast("Tekrar sayısını gir");
   await ensureWorkout();
@@ -838,7 +895,7 @@ async function deleteSet(id) {
   if (!s || !confirm(`${s.set_no}. set silinsin mi?`)) return;
   await remove("sets", id);
   const rest = cache.sets.filter((x) => x.workout_id === s.workout_id && x.exercise_id === s.exercise_id).sort((a, b) => a.set_no - b.set_no);
-  for (let i = 0; i < rest.length; i++) if (rest[i].set_no !== i + 1) await save("sets", { ...rest[i], set_no: i + 1 });
+  await saveMany("sets", rest.map((x, i) => ({ ...x, set_no: i + 1 })).filter((x, i) => rest[i].set_no !== x.set_no));
   if (W.editingSetId === id) W.editingSetId = null;
   renderWorkout();
 }
@@ -933,7 +990,7 @@ async function moveItem(id, dir) {
   const i = items.findIndex((x) => x.id === id), j = i + dir;
   if (i < 0 || j < 0 || j >= items.length) return;
   [items[i], items[j]] = [items[j], items[i]];
-  for (let k = 0; k < items.length; k++) if (items[k].sort_order !== k) await save("day_exercises", { ...items[k], sort_order: k });
+  await saveMany("day_exercises", items.map((x, k) => ({ ...x, sort_order: k })).filter((x, k) => items[k].sort_order !== x.sort_order));
   renderWorkout();
 }
 
@@ -999,7 +1056,7 @@ async function onWorkoutClick(ev) {
     case "delete-day-row": {
       const d = cache.days.find((x) => x.id === id);
       if (!d || !confirm(`"${d.name}" silinsin mi? Bu günde yaptığın setler silinmez.`)) return;
-      for (const it of dayItems(d.id)) await remove("day_exercises", it.id);
+      await saveMany("day_exercises", dayItems(d.id).map((it) => ({ ...it, deleted: 1 })));
       await remove("days", d.id);
       return renderWorkout();
     }
@@ -1035,11 +1092,14 @@ async function onWorkoutClick(ev) {
     case "delete-day": {
       const d = cache.days.find((x) => x.id === W.dayId);
       if (!d || !confirm(`"${d.name}" silinsin mi? Bu günde yaptığın setler silinmez.`)) return;
-      for (const it of dayItems(d.id)) await remove("day_exercises", it.id);
+      await saveMany("day_exercises", dayItems(d.id).map((it) => ({ ...it, deleted: 1 })));
       await remove("days", d.id);
       return go("days");
     }
-    case "add-set": return addOrUpdateSet();
+    case "add-set": // the second half of a double tap lands on the next set's button: ignore it
+      if (Date.now() - (W.setTap || 0) < 300) return;
+      W.setTap = Date.now();
+      return addOrUpdateSet();
     case "step": {
       const input = $("#" + id);
       const d = Number(el.dataset.d), v = num(input.value);
@@ -1142,25 +1202,33 @@ const N_FIELDS = ["kcal", "protein_g", "carb_g", "fat_g", "steps"];
 const MACROS = ["kcal", "protein_g", "carb_g", "fat_g", "fiber_g"];
 const hasData = (r) => r && (N_FIELDS.some((f) => r[f] != null) || noteLines(r.notes).length);
 const nutRow = (date) => cache.nutrition.find((n) => n.date === date);
+const nutValues = () => N_FIELDS.map((f) => $("#n-" + f).value).join("|");
+let nutShown = null; // { date, values } as last filled in; anything different on the same date is typed but not saved yet
 function renderNutrition() {
   const date = $("#n-date").value;
   const row = nutRow(date);
-  for (const f of N_FIELDS) $("#n-" + f).value = row?.[f] ?? "";
+  const typed = nutShown?.date === date && nutShown.values !== nutValues();
+  const noteDraft = nutShown?.date === date ? $("#n-notes-box .note-input")?.value : "";
+  if (!typed) {
+    for (const f of N_FIELDS) $("#n-" + f).value = row?.[f] ?? "";
+    nutShown = { date, values: nutValues() };
+  }
+  $("#n-entry-title").textContent = date === today() ? "Bugünü gir" : `Kayıt · ${dayWord(date)}`;
   $("#n-date-nav").innerHTML = dateNav("n");
   renderTargets();
   $("#n-notes-title").textContent = `Notlar · ${dayWord(date)}`;
   if ($("#n-calc-box").open && !document.activeElement?.closest("#n-calc")) renderCalc();
   $("#n-notes-box").innerHTML = noteBlock("nut", row?.notes);
+  if (noteDraft) $("#n-notes-box .note-input").value = noteDraft;
   const recent = cache.nutrition.filter(hasData).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 14);
   $("#n-list").innerHTML = recent.length
     ? `<h2>Son kayıtlar</h2>` + recent.map((n) => {
-        const parts = [];
-        if (MACROS.some((f) => n[f] != null)) parts.push(`${n.kcal != null ? fmt(n.kcal) + " kcal" : "kcal yok"} <span class="meta">· P${fmt(n.protein_g)} K${fmt(n.carb_g)} Y${fmt(n.fat_g)}</span>`);
-        if (n.steps != null) parts.push(`<span class="meta">${Number(n.steps).toLocaleString("tr-TR")} adım</span>`);
-        const macros = parts.join(" ") || `<span class="meta">sadece not</span>`;
+        const macros = MACROS.some((f) => n[f] != null);
         const notes = noteLines(n.notes);
+        const sub = [macros ? `P${fmt(n.protein_g)} · K${fmt(n.carb_g)} · Y${fmt(n.fat_g)}` : "", n.steps != null ? `${numTR(n.steps)} adım` : ""];
         return `<button type="button" class="nut-row ${n.date === date ? "on" : ""}" data-nut-date="${n.date}">
-          <span class="nut-top"><b>${weekday(n.date)}, ${fmtDate(n.date)}${onTarget(n) ? ` <span class="hit" title="Hedefte">✓</span>` : ""}</b><span>${macros}</span></span>
+          <span class="nut-top"><b>${weekday(n.date)}, ${fmtDate(n.date)}${onTarget(n) ? ` <span class="hit" title="Hedefte">✓</span>` : ""}</b><span>${n.kcal != null ? `${numTR(n.kcal)} kcal` : `<span class="meta">${macros || n.steps != null ? "kcal yok" : "sadece not"}</span>`}</span></span>
+          ${sub.some(Boolean) ? `<span class="nut-sub"><span>${sub[0]}</span><span>${sub[1]}</span></span>` : ""}
           ${notes.length ? `<span class="nut-notes">${notes.map(esc).join(" · ")}</span>` : ""}</button>`;
       }).join("") + `<p class="hint spaced">Bir güne dokununca o gün yukarıda açılır.</p>`
     : `<p class="hint">Henüz kayıt yok.</p>`;
@@ -1172,6 +1240,7 @@ async function saveNutrition() {
   for (const f of N_FIELDS) row[f] = num($("#n-" + f).value);
   if (hasData(row)) await save("nutrition", row);
   else if (nutRow(date)) await remove("nutrition", row.id); // everything cleared: drop the day
+  nutShown = { date, values: nutValues() }; // saved: nothing is pending any more
   renderNutrition();
   toast(`${fmtDate(date)} kaydedildi`);
 }
@@ -1210,10 +1279,36 @@ function renderTargets() {
     </div>
     <div class="sum-foot"><span>Adım <b>${steps != null ? tr(steps) : "–"}</b></span><span>${stepAvg != null ? `7 gün ort. <b>${tr(stepAvg)}</b>` : ""}</span></div>
     ${pr.target_kcal
-      ? `<div class="sum-goal">Hedef: <b>${esc(pr.goal || "")}</b>${left != null ? ` · ${left >= 0 ? `<b>${tr(left)} kcal</b> kaldı` : `<b>${tr(-left)} kcal</b> fazla`}` : ""}</div>`
-      : `<div class="sum-goal">Günlük hedef yok. Alttaki kalori hesaplayıcıdan bir hedef seçebilirsin.</div>`}`;
+      ? `<div class="sum-goal"><span>${pr.goal ? `Hedef: <b>${esc(pr.goal)}</b>` : "Kendi hedefin"}${left != null ? ` · ${left >= 0 ? `<b>${tr(left)} kcal</b> kaldı` : `<b>${tr(-left)} kcal</b> fazla`}` : ""}</span>${goalEditOpen ? "" : `<button type="button" class="sum-edit" data-nt="edit">Değiştir</button>`}</div>`
+      : `<div class="sum-goal"><span>Günlük hedef yok.</span>${goalEditOpen ? "" : `<button type="button" class="sum-edit" data-nt="edit">Hedef koy</button>`}</div>`}`;
   $("#n-sum").querySelectorAll("[style-w]").forEach((el) => { el.style.width = el.getAttribute("style-w") + "%"; });
-  $("#n-target").innerHTML = "";
+}
+// own daily target: kcal and grams typed by hand; the calculator below fills the same fields from a formula
+let goalEditOpen = false;
+const GOAL_FIELDS = [["target_kcal", "Kalori (kcal)", "ör. 2300"], ["target_protein", "Protein (g)", "ör. 140"], ["target_carb", "Karb. (g)", "boş olabilir"], ["target_fat", "Yağ (g)", "boş olabilir"]];
+function renderGoalEdit() {
+  const pr = profile();
+  $("#n-goal").innerHTML = goalEditOpen ? `<div class="goal-form"><div class="goal-grid">${GOAL_FIELDS.map(([k, label, ph]) =>
+      `<label>${label}<input type="number" inputmode="numeric" min="0" id="nt-${k}" value="${pr[k] ?? ""}" placeholder="${ph}"></label>`).join("")}</div>
+    <div class="row"><button type="button" class="primary grow" data-nt="save">Hedefi kaydet</button><button type="button" class="ghost" data-nt="cancel">Vazgeç</button>
+    ${pr.target_kcal ? `<button type="button" class="ghost danger-text" data-nt="clear">Kaldır</button>` : ""}</div></div>` : "";
+}
+async function onGoalEdit(act) {
+  if (act === "save") {
+    const next = Object.fromEntries(GOAL_FIELDS.map(([k]) => [k, num($("#nt-" + k).value)]));
+    if (!next.target_kcal) return toast("Kalori hedefini gir");
+    const same = GOAL_FIELDS.every(([k]) => (profile()[k] ?? null) === next[k]);
+    await save("profile", { ...profile(), id: "profile", ...next, goal: same ? profile().goal ?? null : null });
+    toast(`Günlük hedef: ${numTR(next.target_kcal)} kcal${next.target_protein ? `, ${next.target_protein} g protein` : ""}`);
+  }
+  if (act === "clear") {
+    if (!confirm("Günlük hedef kaldırılsın mı? Kayıtların silinmez.")) return;
+    await save("profile", { ...profile(), id: "profile", goal: null, ...Object.fromEntries(GOAL_FIELDS.map(([k]) => [k, null])) });
+  }
+  goalEditOpen = act === "edit";
+  renderGoalEdit();
+  renderNutrition();
+  if (goalEditOpen) $("#nt-target_kcal").focus();
 }
 
 // ---------- calorie calculator ----------
@@ -1295,6 +1390,7 @@ async function nutNoteAction(act, i, input) {
   if (act === "note-add") {
     const v = input?.value.trim();
     if (!v) return input?.focus();
+    input.value = "";
     lines.push(v);
   } else if (act === "note-edit") {
     const v = prompt("Notu düzenle (silmek için boş bırak):", lines[i]);
@@ -1398,14 +1494,16 @@ async function refreshNavy(from = "") {
 
 async function saveMeasure() {
   const date = $("#m-date").value;
-  let n = 0;
+  const rows = [];
   for (const input of document.querySelectorAll("#m-fields input")) {
     const id = `m-${date}-${input.dataset.metric}`;
     const v = num(input.value);
     const existing = cache.measurements.find((x) => x.id === id);
-    if (v != null && existing?.value !== v) { await save("measurements", { id, date, metric_id: input.dataset.metric, value: v }); n++; }
-    else if (v == null && existing) { await remove("measurements", id); n++; }
+    if (v != null && existing?.value !== v) rows.push({ id, date, metric_id: input.dataset.metric, value: v });
+    else if (v == null && existing) rows.push({ ...existing, deleted: 1 });
   }
+  const n = rows.length;
+  await saveMany("measurements", rows);
   await refreshNavy(date);
   const bf = cache.measurements.find((m) => m.id === `m-${date}-${NAVY.bf}` && m.source === "navy")?.value ?? null;
   renderMeasure();
@@ -1433,123 +1531,204 @@ const rangeEnd = () => (rangeKey() === "custom" ? localStorageGet("rangeTo") || 
 const inRange = (pts) => { const a = rangeStart(), b = rangeEnd(); return pts.filter((p) => p[0] >= a && p[0] <= b); };
 const inRangeDate = (d) => d >= rangeStart() && d <= rangeEnd();
 
-// ---------- line chart ----------
-// round axis steps (1, 2, 2.5, 5 × 10ⁿ) so the grid reads 1.800 / 2.000 / 2.200, not 1.799,9
-function niceTicks(lo, hi, n = 4) {
-  const raw = (hi - lo) / n || Math.abs(hi) * 0.1 || 1, p = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 5, 10].map((m) => m * p).find((s) => s >= raw);
-  const a = Math.floor(lo / step) * step, b = Math.ceil(hi / step) * step, out = [];
-  for (let v = a; v <= b + step / 2; v += step) out.push(Math.round(v * 1e6) / 1e6);
+// ---------- charts ----------
+// round axis steps (1, 2, 5 × 10ⁿ; 25 and 250 too), the finest one that gives at most five lines: 1.800 / 2.000 / 2.200, not 1.799,9
+function niceTicks(lo, hi, steps = null) {
+  const p = 10 ** Math.floor(Math.log10((hi - lo) / 5 || 1));
+  const count = (s) => Math.floor(hi / s + 1e-6) - Math.ceil(lo / s - 1e-6) + 1;
+  const list = steps || [1, 2, 2.5, 5, 10, 20].filter((m) => m !== 2.5 || p >= 10).map((m) => m * p);
+  const step = list.find((s) => count(s) <= 5) || list[list.length - 1], out = [];
+  for (let k = Math.ceil(lo / step - 1e-6); k <= hi / step + 1e-6; k++) out.push(Math.round(k * step * 1e6) / 1e6 || 0);
   return { ticks: out, step };
 }
 const numTR = (v, dec = 0) => Number(v).toLocaleString("tr-TR", { minimumFractionDigits: 0, maximumFractionDigits: dec });
-// x labels: month starts for long ranges, Mondays for short ones; never more than five
+// x labels: month starts for long ranges, Mondays for short ones; never more than five. The year is written when the range covers two of them
 function timeTicks(t0, t1) {
   const days = (t1 - t0) / 86400000, out = [];
   const d = new Date(t0); d.setHours(12, 0, 0, 0);
   if (days > 45) {
     d.setDate(1); if (d.getTime() < t0) d.setMonth(d.getMonth() + 1);
-    for (; d.getTime() <= t1; d.setMonth(d.getMonth() + 1))
-      out.push([d.getTime(), TR_MONTHS[d.getMonth()] + (d.getMonth() === 0 ? ` ${String(d.getFullYear()).slice(2)}` : "")]);
+    for (; d.getTime() <= t1; d.setMonth(d.getMonth() + 1)) out.push([d.getTime(), TR_MONTHS[d.getMonth()], d.getFullYear()]);
   } else {
     while (d.getDay() !== 1) d.setDate(d.getDate() + 1);
-    for (; d.getTime() <= t1; d.setDate(d.getDate() + 7)) out.push([d.getTime(), `${d.getDate()} ${TR_MONTHS[d.getMonth()]}`]);
+    for (; d.getTime() <= t1; d.setDate(d.getDate() + 7)) out.push([d.getTime(), `${d.getDate()} ${TR_MONTHS[d.getMonth()]}`, 0]);
   }
-  const k = Math.ceil(out.length / 5);
-  return out.filter((_, i) => i % k === 0);
+  const years = new Set(out.map((o) => o[2])).size > 1;
+  const k = Math.ceil(out.length / (years ? 4 : 5)), kept = out.filter((_, i) => i % k === 0);
+  return kept.map(([t, l, y], i) => [t, years && y !== kept[i - 1]?.[2] ? `${l} ’${String(y).slice(2)}` : l]);
 }
-// series: [{points:[[date, value]], cls, label?, kind: "line" | "points", dots?, marks?, gap? (days that break the line)}]
-// opts: h, unit, dec, from, to, bands, legend, caption, empty
+// the smallest height an axis may cover, so that measuring noise (0,1 cm) does not look like a cliff
+const MIN_SPAN = { kg: 3, cm: 2, "%": 3 };
+// phases as a named strip above the plot
+const phaseBands = () => cache.phases.map((p) => ({ from: p.start, to: p.end && p.end < today() ? p.end : today(), cls: p.kind, label: p.name })).sort((a, b) => a.from.localeCompare(b.from));
+// series: [{points:[[date, value]], cls, label?, short?, kind: "line" | "points" | "bars", dots?, marks?, gap? (days that break the line), ends? (write the first and last value), best? (date to label)}]
+// opts: h, unit, dec, from, to, bands, refs:[{v, label?}] (dashed line, named in the legend), minSpan, fmt, steps (tick steps), invert, idle (text before a tap), read(date), barDays, caption, empty
 function lineChart(el, series, opts = {}) {
-  const all = series.flatMap((s) => s.points);
-  if (all.length < 1) { el.innerHTML = `<div class="empty">${opts.empty || "Bu dönemde veri yok."}</div>`; return; }
+  const DAY = 86400000;
+  const named = series.filter((s) => s.points.length);
+  const all = named.flatMap((s) => s.points);
+  if (!all.length) { el.innerHTML = `<div class="empty">${opts.empty || "Bu dönemde veri yok."}</div>`; return; }
   const unit = opts.unit || "";
-  const dates = new Set(all.map((p) => p[0]));
+  const dates = [...new Set(all.map((p) => p[0]))].sort();
   const dec = opts.dec ?? (Math.max(...all.map((p) => Math.abs(p[1]))) >= 100 ? 0 : 1);
-  if (dates.size === 1) {
-    el.innerHTML = `<div class="empty">Tek kayıt var: <b>${numTR(all[0][1], dec)}${unit}</b> (${fmtDate(all[0][0])}). Grafik için en az 2 farklı tarih gerekiyor.</div>`;
+  const val = opts.fmt || ((v) => `${numTR(v, dec)}${unit}`);
+  if (dates.length === 1) {
+    el.innerHTML = `<div class="empty">Tek kayıt var: ${fmtDate(dates[0])}. İkincisinden sonra grafik çizilir.</div>`;
     return;
   }
-  const ts = all.map((p) => Date.parse(p[0])), vs = all.map((p) => p[1]);
+  const T0 = Date.parse(dates[0]), T1 = Date.parse(dates[dates.length - 1]), vs = all.map((p) => p[1]);
+  const bars = named.find((s) => s.kind === "bars"), barDays = opts.barDays || 1;
   // the selected period sets the x axis, so a 1-year view really spans a year
-  let t0 = opts.from ? Date.parse(opts.from) : rangeStart() ? Date.parse(rangeStart()) : Math.min(...ts);
-  let t1 = Date.parse(opts.to || rangeEnd());
-  t0 = Math.min(t0, Math.min(...ts)); t1 = Math.max(t1, Math.max(...ts));
-  if (t0 === t1) { t0 -= 86400000; t1 += 86400000; }
+  let t0 = Math.min(T0, Date.parse(opts.from || rangeStart() || dates[0])), t1 = Math.max(T1, Date.parse(opts.to || rangeEnd()));
+  if (bars) { t0 = T0 - (barDays * DAY) / 2; t1 = Math.max(t1, T1 + (barDays * DAY) / 2); }
+
+  // y axis: fits the data (bars start at zero), never narrower than minSpan
   let lo = Math.min(...vs), hi = Math.max(...vs);
-  if (lo === hi) { lo -= Math.abs(lo) * 0.05 || 1; hi += Math.abs(hi) * 0.05 || 1; }
-  const { ticks, step } = niceTicks(lo, hi, 3);
-  const v0 = ticks[0], v1 = ticks[ticks.length - 1];
-  const tickDec = step < 1 ? 1 : 0;
-  const labels = ticks.map((v) => numTR(v, tickDec));
-  const W = 340, H = opts.h || 170, T = 10, B = 24, R = 10;
-  const L = 8 + Math.max(...labels.map((l) => l.length)) * 6.4;
+  const grow = Math.max(0, (opts.minSpan || Math.abs(hi) * 0.04 || 1) - (hi - lo)) / 2;
+  lo -= grow; hi += grow;
+  const refs = [], far = [];
+  for (const r of opts.refs || []) {
+    const a = Math.min(lo, r.v), b = Math.max(hi, r.v);
+    if (b - a <= 2.2 * (hi - lo) || bars) { lo = a; hi = b; refs.push(r); } else far.push(r); // a distant goal would flatten the data: named at the edge instead
+  }
+  const H = opts.h || 190, bands = (opts.bands || []).map((b) => ({ ...b, a: Math.max(t0, Date.parse(b.from)), z: Math.min(t1, Date.parse(b.to)) })).filter((b) => b.z > b.a);
+  const T = bands.length ? 30 : 6, B = 24;
+  const room = named.some((s) => s.ends) ? 17 : 8, pad = ((hi - lo) * room) / (H - T - B - 2 * room); // the written values need room above and below the line
+  const v0 = bars ? 0 : lo - pad, v1 = hi + pad;
+  const { ticks, step } = niceTicks(v0, v1, opts.steps);
+  const tickDec = step >= 1 ? (step % 1 ? 1 : 0) : Math.ceil(-Math.log10(step) - 1e-9);
+  const labels = ticks.map((v) => (opts.fmt ? opts.fmt(v) : numTR(v, tickDec)));
+
+  // drawn 1:1 with the card, so text keeps its size on every screen
+  const CH = 6.7, W = Math.max(300, Math.min(900, Math.round(el.clientWidth) || 354));
+  const R = 8, L = 8 + Math.max(...labels.map((l) => l.length)) * CH;
   const x = (t) => L + ((t - t0) / (t1 - t0)) * (W - L - R);
-  const y = (v) => T + (1 - (v - v0) / (v1 - v0)) * (H - T - B);
-  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(series.find((s) => s.label)?.label || "Grafik")}">`;
-  for (const b of opts.bands || []) {
-    const a = Math.max(t0, Date.parse(b.from)), z = Math.min(t1, Date.parse(b.to || rangeEnd()));
-    if (z > a) svg += `<rect class="band ${b.cls}" x="${x(a).toFixed(1)}" y="${T}" width="${(x(z) - x(a)).toFixed(1)}" height="${H - T - B}"/>`;
+  const y = (v) => { const k = (v - v0) / (v1 - v0); return T + (opts.invert ? k : 1 - k) * (H - T - B); };
+  const n1 = (v) => v.toFixed(1);
+  const text = (cls, tx, ty, anchor, s) => `<text class="${cls}" x="${n1(tx)}" y="${n1(ty)}" text-anchor="${anchor}">${esc(s)}</text>`;
+  const about = named.filter((s) => s.kind !== "points").map((s) => `${s.label || ""} ${fmtDate(s.points[0][0])} ${val(s.points[0][1])}, ${fmtDate(s.points[s.points.length - 1][0])} ${val(s.points[s.points.length - 1][1])}`).join("; ");
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(about)}">`;
+
+  let used = -1;
+  for (const b of bands) {
+    const a = x(b.a), z = x(b.z), w = (b.label || "").length * CH;
+    svg += `<rect class="phase ${b.cls}" x="${n1(a)}" y="18" width="${n1(Math.max(2, z - a - 1))}" height="4" rx="2"/>`;
+    const right = a + w > W - R, s = right ? z - w : a; // the name sits over its strip and is dropped when it would touch the one before it
+    if (b.label && s > used + 8) { svg += text("axis", right ? z : a, 12, right ? "end" : "start", b.label); used = s + w; }
   }
-  ticks.forEach((v, i) => {
-    svg += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text class="axis" x="${L - 6}" y="${(y(v) + 3.5).toFixed(1)}" text-anchor="end">${labels[i]}</text>`;
-  });
+  ticks.forEach((v, i) => { svg += `<line class="grid${bars && v === 0 ? " base" : ""}" x1="${n1(L)}" x2="${W - R}" y1="${n1(y(v))}" y2="${n1(y(v))}"/>` + text("axis", L - 6, y(v) + 4, "end", labels[i]); });
+  let xEnd = -9;
   for (const [t, l] of timeTicks(t0, t1)) {
-    const xx = x(t), anchor = xx < L + 14 ? "start" : xx > W - R - 14 ? "end" : "middle";
-    svg += `<line class="tick" x1="${xx.toFixed(1)}" x2="${xx.toFixed(1)}" y1="${H - B}" y2="${H - B + 4}"/><text class="axis" x="${xx.toFixed(1)}" y="${H - 6}" text-anchor="${anchor}">${l}</text>`;
+    const xx = x(t), half = (l.length * CH) / 2, mid = Math.min(Math.max(xx, L + half - 4), W - half);
+    if (mid - half < xEnd + 6) continue;
+    xEnd = mid + half;
+    svg += `<line class="tick" x1="${n1(xx)}" x2="${n1(xx)}" y1="${H - B}" y2="${H - B + 4}"/>` + text("axis", mid, H - 6, "middle", l);
   }
-  if (v0 < 0 && v1 > 0) svg += `<line class="zero" x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}"/>`;
-  for (const s of series) {
-    if (!s.points.length) continue;
+
+  const paths = []; // drawn lines in pixels, so labels can step out of their way
+  let top = "";
+  for (const s of named) {
     const xy = s.points.map((p) => [x(Date.parse(p[0])), y(p[1])]);
+    if (s.kind === "bars") {
+      const w = Math.max(1.5, Math.min(24, ((W - L - R) / ((t1 - t0) / DAY)) * barDays - 2)), r = Math.min(4, w / 2), y0 = y(0);
+      s.points.forEach((p, i) => {
+        const [cx, cy] = xy[i], h = Math.max(0, y0 - cy), rr = Math.min(r, h);
+        svg += `<path class="bar${i === xy.length - 1 ? " now" : ""}" data-date="${p[0]}" d="M${n1(cx - w / 2)},${n1(y0)}V${n1(cy + rr)}Q${n1(cx - w / 2)},${n1(cy)} ${n1(cx - w / 2 + rr)},${n1(cy)}H${n1(cx + w / 2 - rr)}Q${n1(cx + w / 2)},${n1(cy)} ${n1(cx + w / 2)},${n1(cy + rr)}V${n1(y0)}Z"/>`;
+      });
+      continue;
+    }
     if (s.kind === "points") {
-      svg += xy.map(([a, b]) => `<circle class="pt ${s.cls}" cx="${a.toFixed(1)}" cy="${b.toFixed(1)}" r="2.3"/>`).join("");
+      svg += xy.map(([a, b]) => `<circle class="pt" cx="${n1(a)}" cy="${n1(b)}" r="2.2"/>`).join("");
+      if (s.ends) top += `<circle class="dot l1" cx="${n1(xy[xy.length - 1][0])}" cy="${n1(xy[xy.length - 1][1])}" r="4.5"/>`;
       continue;
     }
     // a long gap (no records) breaks the line instead of drawing a straight bridge across it
-    const gap = (s.gap || 0) * 86400000;
     let d = "";
     s.points.forEach((p, i) => {
-      const jump = i === 0 || (gap && Date.parse(p[0]) - Date.parse(s.points[i - 1][0]) > gap);
-      d += `${jump ? "M" : "L"}${xy[i][0].toFixed(1)},${xy[i][1].toFixed(1)}`;
+      const jump = i === 0 || (s.gap && Date.parse(p[0]) - Date.parse(s.points[i - 1][0]) > s.gap * DAY);
+      d += `${jump ? "M" : "L"}${n1(xy[i][0])},${n1(xy[i][1])}`;
     });
     svg += `<path class="ln ${s.cls}" d="${d}"/>`;
-    if (s.dots) xy.forEach(([a, b], i) => { const m = s.marks?.has(s.points[i][0]); svg += `<circle class="dot ${s.cls}${m ? " marked" : ""}" cx="${a.toFixed(1)}" cy="${b.toFixed(1)}" r="${m ? 4.5 : 3}"/>`; });
+    paths.push(xy);
+    // dots only while there is room for them; otherwise they turn the line into a caterpillar
+    const roomy = (xy[xy.length - 1][0] - xy[0][0]) / Math.max(1, xy.length - 1) >= 9;
+    xy.forEach(([a, b], i) => {
+      const m = s.marks?.has(s.points[i][0]) || s.points[i][0] === s.best, end = s.ends && i === xy.length - 1;
+      if ((s.dots && roomy) || m || end) top += `<circle class="dot ${s.cls}" cx="${n1(a)}" cy="${n1(b)}" r="${m || end ? 4.5 : 3}"/>`;
+    });
   }
-  svg += `<line class="cross" x1="0" x2="0" y1="${T}" y2="${H - B}" visibility="hidden"/><g class="cross-dots"></g>` +
-    `<rect class="hit" x="${L}" y="0" width="${W - L - R}" height="${H}"/></svg>`;
-  const legend = series.filter((s) => s.label);
+  const boxes = [];
+  const free = (b) => boxes.every((o) => b[2] < o[0] || b[0] > o[2] || b[3] < o[1] || b[1] > o[3]) && refs.every((q) => y(q.v) < b[1] || y(q.v) > b[3]);
+  for (const r of refs) {
+    const ry = y(r.v);
+    svg += `<line class="ref" x1="${n1(L)}" x2="${W - R}" y1="${n1(ry)}" y2="${n1(ry)}"/>`;
+  }
+  for (const r of far) { const up = (r.v > hi) !== !!opts.invert; top += text("lbl ref-t", L + 4, up ? T + 2 : H - B - 6, "start", `${r.label} ${up ? "↑" : "↓"}`); }
+  // values written on the chart: first, last and (if asked) the best one; each goes to the side where the line is not
+  const write = (px, py, s, anchor, must, side) => {
+    const w = s.length * 7.2, a = anchor === "start" ? px - 3 : anchor === "end" ? px + 3 - w : Math.min(Math.max(px - w / 2, L), W - R - w), z = a + w;
+    const ys = [py];
+    for (const xy of paths) xy.forEach(([qx, qy], i) => {
+      if (qx >= a - 2 && qx <= z + 2) ys.push(qy);
+      const o = xy[i - 1]; // the segment may cross the label between two points
+      if (o) for (const e of [a, z]) if (o[0] < e && qx > e) ys.push(o[1] + ((qy - o[1]) * (e - o[0])) / (qx - o[0]));
+    });
+    const up = Math.min(...ys) - 9, down = Math.max(...ys) + 18, spots = (side ? [side > 0 ? up : down] : [up, down]).sort((p, q) => Math.abs(p - py) - Math.abs(q - py)).filter((v) => v - 10 >= (bands.length ? 24 : 0) && v <= H - B - 2);
+    const at = spots.find((v) => free([a, v - 11, z, v + 2])) ?? (must ? spots[0] : null);
+    if (at == null) return false;
+    boxes.push([a, at - 11, z, at + 2]);
+    top += text("lbl", a, at, "start", s);
+    return true;
+  };
+  for (const s of named) {
+    if (!s.ends) continue;
+    const f = s.points[0], l = s.points[s.points.length - 1], at = (p) => [x(Date.parse(p[0])), y(p[1])];
+    const b = s.best && s.points.find((p) => p[0] === s.best);
+    const before = top, n = boxes.length;
+    if (b && b !== f && b !== l) write(...at(b), val(b[1]), "middle", false);
+    // with two lines the upper one is labelled above and the lower one below, so a value can never be read off the wrong line
+    const o = named.find((q) => q !== s && q.ends), side = (p, q) => (!o ? 0 : (p[1] >= q[1]) !== !!opts.invert ? 1 : -1);
+    const sideL = o && side(l, o.points[o.points.length - 1]);
+    if (!write(...at(l), val(l[1]), "end", false, sideL) && !o) { top = before; boxes.length = n; write(...at(l), val(l[1]), "end", true); } // no room for both: the last value stays, the best one is in the rows below
+    write(...at(f), val(f[1]), "start", false, o && side(f, o.points[0]));
+  }
+  svg += top + `<line class="cross" x1="0" x2="0" y1="${T}" y2="${H - B}" visibility="hidden"/><g class="cross-dots"></g>` +
+    `<rect class="hit" x="${n1(L)}" y="0" width="${n1(W - L - R)}" height="${H}"/></svg>`;
+  const legend = named.filter((s) => s.label);
   let foot = "";
-  if (legend.length > 1 || (opts.legend && legend.length)) foot += `<div class="legend">${legend.map((s) => `<span><i class="sw ${s.cls}${s.kind === "points" ? " pt" : ""}"></i>${esc(s.label)}</span>`).join("")}</div>`;
+  const lines = refs.filter((r) => r.label).map((r) => `<span><i class="sw avg"></i>${esc(r.label)}</span>`).join("");
+  if (legend.length > 1 || lines) foot += `<div class="legend">${(legend.length > 1 ? legend : []).map((s) => `<span><i class="sw ${s.cls}${s.kind === "points" ? " pt" : ""}"></i>${esc(s.label)}</span>`).join("")}${lines}</div>`;
   if (opts.caption) foot += `<p class="hint">${opts.caption}</p>`;
   el.innerHTML = `<p class="chart-read" aria-live="polite"></p>` + svg + foot;
 
-  // reading line above the chart: the latest values, or the day under the finger
+  // reading line above the chart: a short summary, or the day under the finger
   const read = el.querySelector(".chart-read"), svgEl = el.querySelector("svg");
-  const val = (v) => `${numTR(v, dec)}${unit}`;
-  const named = series.filter((s) => s.points.length);
   const show = (date) => {
+    if (opts.read) { read.innerHTML = opts.read(date); return; }
     const parts = named.map((s) => { const p = s.points.find((q) => q[0] === date); return p ? `${s.short ?? s.label ?? ""} <b>${val(p[1])}</b>` : ""; }).filter(Boolean);
     read.innerHTML = `<span>${dayLabel(date)}</span> ${parts.join(" · ")}`;
   };
-  const lastDate = [...dates].sort().pop();
-  show(lastDate);
+  const rest = () => { if (opts.idle) read.innerHTML = opts.idle; else show(dates[dates.length - 1]); };
+  rest();
   const cross = svgEl.querySelector(".cross"), dotsG = svgEl.querySelector(".cross-dots");
   const pick = (ev) => {
     const r = svgEl.getBoundingClientRect(), px = ((ev.clientX - r.left) / r.width) * W;
     const tt = t0 + ((px - L) / (W - L - R)) * (t1 - t0);
     let best = null;
     for (const dd of dates) if (best == null || Math.abs(Date.parse(dd) - tt) < Math.abs(Date.parse(best) - tt)) best = dd;
-    const bx = x(Date.parse(best)).toFixed(1);
-    cross.setAttribute("x1", bx); cross.setAttribute("x2", bx); cross.setAttribute("visibility", "visible");
-    dotsG.innerHTML = named.map((s) => { const p = s.points.find((q) => q[0] === best); return p ? `<circle class="dot hl ${s.cls}" cx="${bx}" cy="${y(p[1]).toFixed(1)}" r="4.5"/>` : ""; }).join("");
+    if (bars) { svgEl.classList.add("picking"); svgEl.querySelectorAll(".bar").forEach((b) => b.classList.toggle("on", b.dataset.date === best)); }
+    else {
+      const bx = n1(x(Date.parse(best)));
+      cross.setAttribute("x1", bx); cross.setAttribute("x2", bx); cross.setAttribute("visibility", "visible");
+      dotsG.innerHTML = named.map((s) => { const p = s.points.find((q) => q[0] === best); return p ? `<circle class="dot hl ${s.kind === "points" ? "day" : s.cls}" cx="${bx}" cy="${n1(y(p[1]))}" r="5"/>` : ""; }).join("");
+    }
     show(best);
   };
   const hit = svgEl.querySelector(".hit");
   hit.addEventListener("pointerdown", (ev) => { hit.setPointerCapture?.(ev.pointerId); pick(ev); });
   hit.addEventListener("pointermove", (ev) => { if (ev.buttons || ev.pointerType === "mouse") pick(ev); });
   svgEl.addEventListener("pointerleave", (ev) => { if (ev.pointerType !== "mouse") return; // on a phone the reading stays until the next tap
-    cross.setAttribute("visibility", "hidden"); dotsG.innerHTML = ""; show(lastDate); });
+    cross.setAttribute("visibility", "hidden"); dotsG.innerHTML = ""; svgEl.classList.remove("picking"); rest(); });
 }
 
 // trailing 7-day average for each point
@@ -1558,6 +1737,14 @@ const movingAvg = (pts) => pts.map(([d]) => {
   const win = pts.filter(([d2]) => { const t2 = Date.parse(d2); return t2 <= t && t2 > t - 7 * 86400000; });
   return [d, win.reduce((a, p) => a + p[1], 0) / win.length];
 });
+// calendar weeks (Mon–Sun): [[the week's Thursday, average, days with a record]]
+function weeklyAvg(pts) {
+  const by = {};
+  for (const [d, v] of pts) { const mon = shiftDate(d, -((new Date(d + "T12:00").getDay() + 6) % 7)); (by[mon] ||= []).push(v); }
+  return Object.keys(by).sort().map((m) => [shiftDate(m, 3), by[m].reduce((a, v) => a + v, 0) / by[m].length, by[m].length]);
+}
+const weekLabel = (thu) => (shiftDate(thu, 3) >= today() ? "Bu hafta" : `${fmtDate(shiftDate(thu, -3))} – ${fmtDate(shiftDate(thu, 3))}`);
+const spanDays = (pts) => (Date.parse(rangeEnd()) - Date.parse(rangeStart() || pts[0]?.[0] || rangeEnd())) / 86400000;
 const change = (pts) => {
   if (pts.length < 2) return "";
   const d = Math.round((pts[pts.length - 1][1] - pts[0][1]) * 10) / 10;
@@ -1569,29 +1756,47 @@ function renderProgress() {
   const custom = rangeKey() === "custom";
   $("#p-range-custom").classList.toggle("hidden", !custom);
   if (custom) { $("#p-from").value = rangeStart(); $("#p-to").value = rangeEnd(); $("#p-from").max = $("#p-to").max = today(); }
-  renderHero();
-  renderCalendar();
-  if (typeof renderInsights === "function") renderInsights();
-  renderSummary();
-  renderBodyComp();
-  renderBadges();
-
-  // metrics: toggle chips, one small chart per selected metric (units and scales differ)
-  renderMetricCharts();
-
-  // steps over the selected period
-  const sAll = cache.nutrition.filter((n) => n.steps != null).sort((a, b) => a.date.localeCompare(b.date)).map((n) => [n.date, n.steps]);
-  const sPts = inRange(sAll);
-  const sAvg = sPts.length ? Math.round(sPts.reduce((a, p) => a + p[1], 0) / sPts.length) : null;
-  lineChart($("#p-steps-chart"), [{ points: sPts, cls: "l2", kind: "points", label: "Günlük", short: "Gün" }, { points: inRange(movingAvg(sAll)), cls: "l1", label: "7 günlük ortalama", short: "Ort.", gap: 7 }],
-    { dec: 0, caption: sAvg ? `Dönem ortalaması: <b>${sAvg.toLocaleString("tr-TR")}</b> adım/gün (${sPts.length} gün). Grafiğe dokununca o günün değeri yukarıda yazar.` : "", empty: "Henüz adım girilmemiş. Günlük sekmesinden girebilirsin." });
-
-  // calories over the selected period
-  const kAll = cache.nutrition.filter((n) => n.kcal != null).sort((a, b) => a.date.localeCompare(b.date)).map((n) => [n.date, n.kcal]);
-  const kPts = inRange(kAll);
-  const kAvg = kPts.length ? Math.round(kPts.reduce((a, p) => a + p[1], 0) / kPts.length) : null;
-  lineChart($("#p-kcal-chart"), [{ points: kPts, cls: "l2", kind: "points", label: "Günlük", short: "Gün" }, { points: inRange(movingAvg(kAll)), cls: "l1", label: "7 günlük ortalama", short: "Ort.", gap: 7 }],
-    { dec: 0, unit: " kcal", caption: kAvg ? `Dönem ortalaması: <b>${kAvg.toLocaleString("tr-TR")} kcal</b>/gün (${kPts.length} gün).` : "" });
+  card("#p-hero", renderHero);
+  card("#p-cal", renderCalendar);
+  if (typeof renderWeek === "function") { card("#p-week", renderWeek); card("#p-goals", renderGoals); card("#p-phases", renderPhases); card("#p-lift", renderLift); }
+  card("#p-summary", renderSummary);
+  card("#p-body", renderBodyComp);
+  card("#p-badges", renderBadges);
+  card("#p-metric-chart", renderMetricCharts); // toggle chips, one small chart per selected metric (units and scales differ)
+  card("#p-steps-chart", renderStepsChart);
+  card("#p-kcal-chart", renderKcalChart);
+}
+// one failing card must not blank the ones below it
+function card(sel, render) {
+  try { render(); } catch (e) {
+    console.error(sel, e);
+    $(sel).innerHTML = `<p class="hint">Bu kart açılamadı: ${esc(e.message)}</p>`;
+  }
+}
+// one value per day over the selected period; long periods are read week by week
+function renderDaily(el, field, { unit, weekly, bars, minSpan, refs, bands, empty }) {
+  const all = cache.nutrition.filter((n) => n[field] != null).sort((a, b) => a.date.localeCompare(b.date)).map((n) => [n.date, n[field]]);
+  const pts = inRange(all);
+  if (!pts.length) { el.innerHTML = `<div class="empty">${all.length ? "Bu dönemde veri yok." : empty}</div>`; return; }
+  const avg = Math.round(pts.reduce((a, p) => a + p[1], 0) / pts.length), byWeek = spanDays(pts) > weekly;
+  const head = `<div class="mini-head"><span>${bars ? `<i class="sw avg"></i>` : ""}Günde ortalama</span><span><b>${numTR(avg)} ${unit}</b> <em>${pts.length} gün</em></span></div>`;
+  el.innerHTML = head + `<div class="chart"></div>`;
+  const wk = weeklyAvg(pts), info = Object.fromEntries(wk.map((w) => [w[0], w]));
+  const kind = bars ? "bars" : "line";
+  const series = byWeek ? [{ points: wk, cls: "l1", kind, dots: true, gap: 14, ends: !bars, label: "Haftalık ortalama" }]
+    : bars ? [{ points: pts, cls: "l1", kind, label: "Günlük", short: "" }]
+    : [{ points: pts, cls: "l2", kind: "points", label: "Günlük", short: "" }, { points: inRange(movingAvg(all)), cls: "l1", label: "7 günlük ortalama", short: "7 gün ort.", gap: 7, ends: true }];
+  lineChart(el.querySelector(".chart"), series, { dec: 0, unit: ` ${unit}`, minSpan, bands, barDays: byWeek ? 7 : 1,
+    refs: refs || [{ v: avg }],
+    read: byWeek ? (d) => `<span>${weekLabel(d)}</span> günde <b>${numTR(info[d][1])} ${unit}</b> (${info[d][2]} gün)` : null,
+    caption: byWeek ? `Her ${bars ? "sütun" : "nokta"} bir haftanın günlük ortalaması.` : "" });
+}
+function renderStepsChart() {
+  renderDaily($("#p-steps-chart"), "steps", { unit: "adım", weekly: 45, bars: true, empty: "Henüz adım girilmemiş. Günlük sekmesinden girebilirsin." });
+}
+function renderKcalChart() {
+  const goal = profile().target_kcal;
+  renderDaily($("#p-kcal-chart"), "kcal", { unit: "kcal", weekly: 120, minSpan: 600, bands: phaseBands(), refs: goal ? [{ v: goal, label: `Bugünkü hedef ${numTR(goal)}` }] : [], empty: "Henüz kalori girilmemiş. Günlük sekmesinden girebilirsin." });
 }
 
 function metricItems() {
@@ -1616,7 +1821,6 @@ function metricSelection(items) {
   }
   return sel;
 }
-const SERIES_COLORS = 8;
 function renderMetricCharts() {
   const items = metricItems();
   const sel = metricSelection(items);
@@ -1628,21 +1832,34 @@ function renderMetricCharts() {
   const el = $("#p-metric-chart");
   if (!items.length) { el.innerHTML = `<div class="empty">Henüz ölçü girilmemiş. Ölçüler sekmesinden ilk ölçünü gir.</div>`; return; }
   const [mFrom, mTo] = crDates();
-  const raw = (mid) => cache.measurements.filter((m) => m.metric_id === mid && m.value != null && m.date >= mFrom && m.date <= mTo)
-    .sort((a, b) => a.date.localeCompare(b.date)).map((m) => [m.date, m.value]);
+  const every = (mid) => cache.measurements.filter((m) => m.metric_id === mid && m.value != null).sort((a, b) => a.date.localeCompare(b.date)).map((m) => [m.date, m.value]);
+  const cut = (pts) => pts.filter((p) => p[0] >= mFrom && p[0] <= mTo);
   const chosen = items.filter((i) => sel.includes(i.key));
   // each metric gets its own small chart and its own scale: kilo and bel never share an axis
   el.innerHTML = chosen.map((_, n) => `<div class="mini" id="p-mini-${n}"></div>`).join("");
   chosen.forEach((it, n) => {
-    const box = $(`#p-mini-${n}`), unit = it.unit ? ` ${it.unit}`.replace(" %", "%") : "";
-    const head = (p) => (p.length ? `<b>${numTR(p[p.length - 1][1], 1)}${unit}</b>${p.length > 1 ? ` <em>${(() => { const d = Math.round((p[p.length - 1][1] - p[0][1]) * 10) / 10; return (d > 0 ? "+" : d < 0 ? "−" : "±") + numTR(Math.abs(d), 1); })()}${unit}</em>` : ""}` : "");
-    const series = it.pair
-      ? [{ points: raw(it.ids[0]), cls: "c0 dash", label: "Sol", short: "Sol", dots: true }, { points: raw(it.ids[1]), cls: "c0", label: "Sağ", short: "Sağ", dots: true }]
-      : [{ points: raw(it.ids[0]), cls: "c0", label: it.label, short: "", dots: true }];
-    box.innerHTML = `<div class="mini-head"><span>${esc(it.label)}</span><span>${it.pair ? "" : head(series[0].points)}</span></div><div class="chart"></div>`;
-    lineChart(box.querySelector(".chart"), series, { h: 120, unit, dec: 1, legend: !!it.pair });
+    const box = $(`#p-mini-${n}`), unit = it.unit ? ` ${it.unit}`.replace(" %", "%") : "", weight = it.ids[0] === "metric-weight";
+    const last = (p) => (p.length ? `<b>${numTR(p[p.length - 1][1], 1)}${unit}</b>` : "–");
+    const diff = (p) => { if (p.length < 2) return ""; const d = Math.round((p[p.length - 1][1] - p[0][1]) * 10) / 10; return ` <em>${signTR(d)}${unit === "%" ? " puan" : unit}</em>`; };
+    const pts = it.ids.map((id) => cut(every(id)));
+    const goal = cache.goals.find((g) => g.kind === "metric" && g.metric_id === it.ids[0] && g.target != null);
+    let series, head, idle = "";
+    if (it.pair) {
+      series = [{ points: pts[0], cls: "p1", short: "Sol", dots: true, ends: true }, { points: pts[1], cls: "p2", short: "Sağ", dots: true, ends: true }];
+      head = pts.map((p, i) => `<i class="sw p${i + 1}"></i>${i ? "Sağ" : "Sol"} ${last(p)}`).join(" ");
+    } else {
+      head = last(pts[0]) + diff(pts[0]);
+      if (pts[0].length > 1) idle = `${fmtDate(pts[0][0][0])} – ${fmtDate(pts[0][pts[0].length - 1][0])} · ${pts[0].length} ölçüm`;
+      // daily weight swings with water and food, so the line is the average and the scale readings are dots
+      series = weight ? weightSeries(every(it.ids[0]), cut) : [{ points: pts[0], cls: "l1", short: "", label: it.label, dots: true, ends: true }];
+    }
+    box.innerHTML = `<div class="mini-head"><span>${esc(it.label)}</span><span>${head}</span></div><div class="chart"></div>`;
+    lineChart(box.querySelector(".chart"), series, { h: weight ? 200 : 160, unit, dec: 1, idle, minSpan: MIN_SPAN[it.unit], bands: weight ? phaseBands() : null,
+      refs: goal ? [{ v: goal.target, label: `Hedef ${numTR(goal.target, 1)}${unit}` }] : [] });
   });
 }
+const signTR = (d) => (d > 0 ? "+" : d < 0 ? "−" : "±") + numTR(Math.abs(d), 1);
+const weightSeries = (all, cut) => [{ points: cut(movingAvg(all)), cls: "l1", label: "7 günlük ortalama", short: "7 gün ort." }, { points: cut(all), cls: "l2", kind: "points", label: "Tartı", short: "Tartı", ends: true }];
 function toggleMetricChip(key) {
   const items = metricItems();
   let sel = metricSelection(items);
@@ -1657,16 +1874,14 @@ function toggleMetricChip(key) {
 const suggestionsOn = () => profile().suggest !== 0;
 const incrementFor = (ex) => (/dumbbell|\bdb\b|kettlebell/i.test(ex?.name || "") ? 2.5 : 5); // barbell, machine & cable 5; dumbbell & kettlebell 2.5
 // every session of an exercise, oldest first
-function sessionsAsc(exId) {
-  const wmap = workoutById();
-  const by = {};
-  for (const s of cache.sets) { const w = wmap[s.workout_id]; if (s.exercise_id === exId && w) (by[w.date] ||= []).push(s); }
+const sessionsAsc = (exId) => memoized("asc:" + exId, () => {
+  const by = setIndex()[exId] || {};
   return Object.keys(by).sort().map((date) => {
-    const sets = by[date].sort((a, b) => a.set_no - b.set_no);
+    const sets = by[date];
     return { date, sets, top: Math.max(0, ...sets.map((x) => x.weight_kg || 0)), vol: sets.reduce((t, x) => t + (x.weight_kg || 0) * (x.reps || 0), 0),
       best: Math.max(0, ...sets.map((x) => e1rm(x.weight_kg, x.reps, x.rir) || 0)) };
   });
-}
+});
 // double progression: all target sets at the top of the range → add weight; below the range → hold; 3 falling sessions → fatigue
 function suggestion(exId, it, beforeDate) {
   if (!it?.rep_max || !it.rep_min) return null;
@@ -1692,7 +1907,7 @@ function suggestion(exId, it, beforeDate) {
   return { kind: "reps", kg: w, reps, text: `Öneri: ${fmt(w)} kg, geçen seferden bir tekrar fazlası (hedef ${it.rep_max} tekrar).` };
 }
 // set id → description for sets that beat everything before them (heaviest weight, or more reps at that weight or heavier)
-function personalRecords() {
+const personalRecords = () => memoized("records", () => {
   const wmap = workoutById();
   const byEx = {};
   for (const s of cache.sets) { const w = wmap[s.workout_id]; if (w && s.reps) (byEx[s.exercise_id] ||= []).push({ ...s, date: w.date }); }
@@ -1713,7 +1928,7 @@ function personalRecords() {
     }
   }
   return out;
-}
+});
 // after the target sets are done, point to the next unfinished exercise of the day
 function nextCard(it, doneCount) {
   if (!W.dayId || !it?.target_sets || doneCount < it.target_sets || W.editingSetId) return "";
@@ -1733,11 +1948,11 @@ function nextCard(it, doneCount) {
 // A program item counts for a date only while it was in the program: from when it was added (or, for older rows
 // without created_at, the first time the exercise was logged) until it was removed (soft delete keeps the time).
 const localDate = (ms) => { const d = new Date(ms); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
-function firstLoggedDates() {
-  const wmap = workoutById(), first = {};
-  for (const s of cache.sets) { const d = wmap[s.workout_id]?.date; if (d && (!first[s.exercise_id] || d < first[s.exercise_id])) first[s.exercise_id] = d; }
+const firstLoggedDates = () => memoized("first", () => {
+  const first = {};
+  for (const [ex, byDate] of Object.entries(setIndex())) first[ex] = Object.keys(byDate).sort()[0];
   return first;
-}
+});
 function planItemsOn(dayId, date, first = firstLoggedDates()) {
   if (!dayId) return [];
   return (cache.dayItemsAll || []).filter((it) => {
@@ -1750,11 +1965,11 @@ function planItemsOn(dayId, date, first = firstLoggedDates()) {
 }
 
 function dayStatus(date) {
-  const w = cache.workouts.find((x) => x.id === workoutId(date));
-  if (!w || !cache.sets.some((s) => s.workout_id === w.id)) return null;
+  const w = workoutById()[workoutId(date)], logged = setsOn(date);
+  if (!w || !logged.length) return null;
   const items = planItemsOn(w.day_id, date);
   const missing = items.filter((it) => setsFor(it.exercise_id, date).length < (it.target_sets || 1));
-  const done = cache.sets.filter((s) => s.workout_id === w.id).length;
+  const done = logged.length;
   const target = items.reduce((a, it) => a + (it.target_sets || 0), 0);
   return { state: missing.length ? "part" : "done", dayName: cache.days.find((d) => d.id === w.day_id)?.name || "", done, target,
     missing: missing.map((it) => cache.exercises.find((e) => e.id === it.exercise_id)?.name).filter(Boolean) };
@@ -1770,16 +1985,25 @@ function monthGrid(y, m) {
     cells += `<button type="button" class="cal-d ${st ? st.state : ""} ${ds === today() ? "today" : ""} ${ds > today() ? "future" : ""}" data-cal="${ds}">${d}</button>`;
   }
   const months = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
-  return `<div class="cal-m"><b>${months[m]}</b><div class="cal-g">${["P", "S", "Ç", "P", "C", "C", "P"].map((x) => `<i>${x}</i>`).join("")}${cells}</div></div>`;
+  return `<div class="cal-m"><b>${months[m]}${String(y) !== today().slice(0, 4) ? ` ${y}` : ""}</b><div class="cal-g">${["P", "S", "Ç", "P", "C", "C", "P"].map((x) => `<i>${x}</i>`).join("")}${cells}</div></div>`;
 }
+let calBack = 0; // how many months the calendar is moved back from today
 function renderCalendar() {
   const [y, m] = today().split("-").map(Number);
-  const prev = m === 1 ? [y - 1, 11] : [y, m - 2];
-  $("#p-cal").innerHTML = `<div class="cal">${monthGrid(prev[0], prev[1])}${monthGrid(y, m - 1)}</div>
+  const at = (back) => { const d = new Date(y, m - 1 - back, 1); return [d.getFullYear(), d.getMonth()]; };
+  const [fy, fm] = (Object.keys(setsByDate()).sort()[0] || today()).split("-").map(Number);
+  const maxBack = Math.max(0, (y - fy) * 12 + (m - fm) - 1); // stop when the first logged month is on screen
+  calBack = Math.max(0, Math.min(calBack, maxBack));
+  $("#p-cal").innerHTML = `<div class="date-nav cal-nav"><button type="button" class="step" data-cal-move="2" aria-label="Önceki aylar" ${calBack >= maxBack ? "disabled" : ""}>‹</button>
+      ${calBack ? `<button type="button" class="step today-btn" data-cal-move="0">Bugüne dön</button>` : ""}
+      <button type="button" class="step" data-cal-move="-2" aria-label="Sonraki aylar" ${calBack ? "" : "disabled"}>›</button></div>
+    <div class="cal">${monthGrid(...at(calBack + 1))}${monthGrid(...at(calBack))}</div>
     <div class="cal-legend"><span><i class="done"></i>tamamlandı</span><span><i class="part"></i>eksik kaldı</span></div>
     <p class="hint cal-info" id="p-cal-info">Bir güne dokun, o günün özetini gör.</p>`;
 }
 function onCalendarClick(ev) {
+  const move = ev.target.closest("[data-cal-move]");
+  if (move) { const k = Number(move.dataset.calMove); calBack = k ? calBack + k : 0; return renderCalendar(); }
   const b = ev.target.closest("[data-cal]");
   if (!b) return;
   document.querySelectorAll(".cal-d.sel").forEach((x) => x.classList.remove("sel"));
@@ -1844,7 +2068,7 @@ function renderSummary() {
     const info = [sessions ? `${sessions} gün, ${r.done} set` : "hiç yapılmadı", ...notes].join(" · ");
     return `<div class="bd-row"><span><b>${name}</b><small>${info}</small></span><span>${r.target ? `${r.done} / ${r.target}` : r.done}</span></div>`;
   }).join("");
-  const prs = [...personalRecords().keys()].filter((id) => { const s = cache.sets.find((x) => x.id === id); return s && dates.has(wmap[s.workout_id]?.date); }).length;
+  const prs = [...personalRecords().keys()].filter((id) => dates.has(wmap[setById()[id]?.workout_id]?.date)).length;
   const order = (g) => MUSCLE_GROUPS.indexOf(g) + 1 || 99;
   const groups = [...new Set([...Object.keys(done), ...Object.keys(planned)])].sort((a, b) => order(a) - order(b));
   const nut = cache.nutrition.filter((n) => inRangeDate(n.date));
@@ -1859,7 +2083,7 @@ function renderSummary() {
       <div><b>${prs}</b><span>rekor</span></div>
       <div><b>${ton >= 10 ? Math.round(ton) : fmt(Math.round(ton * 10) / 10)}</b><span>ton</span></div>
     </div>
-    <p class="sum-line">${days} günlük dönem.${weeks >= 2 ? ` Haftada ortalama <b>${(dates.size / weeks).toFixed(1).replace(".", ",")}</b> antrenman.` : ""}</p>
+    <p class="sum-line">${days} günlük dönem.${weeks >= 2 ? ` Haftada ortalama <b>${fmt(dates.size / weeks)}</b> antrenman.` : ""}</p>
     <details class="sum-groups" ${SUM_OPEN.v ? "open" : ""}><summary><b>Kas grubu başına set</b><span>${groups.length} kas grubu</span></summary>
     <p class="hint">Sağda: haftada ortalama kaç set yaptığın. Çubuk: programdaki hedefin ne kadarını yaptığın; her gün o günkü
       programına göre sayılır, sonradan eklenen ya da çıkarılan hareket eski günleri değiştirmez. Satıra dokun, hareketleri gör.</p>
@@ -1897,12 +2121,7 @@ function slopePerDay(pts) {
   const den = xs.reduce((a, x) => a + (x - mx) ** 2, 0);
   return den ? xs.reduce((a, x, i) => a + (x - mx) * (ys[i] - my), 0) / den : null;
 }
-// per-card time range: 3 ay / 6 ay / 1 yıl / Tümü / Özel (two dates), remembered on this phone
-const CR_OPTS = [["90", "3 ay"], ["180", "6 ay"], ["365", "1 yıl"], ["0", "Tümü"], ["custom", "Özel"]];
-const crGet = (key, def) => localStorageGet("cr-" + key) || def;
 function crDates() { return [rangeStart() || "0000-00-00", rangeEnd()]; } // every card follows the range at the top
-const crPicker = () => "";
-function bodyRangeDates() { return crDates("body", "90"); }
 // İlerleme opens with weight and body fat over the last 3 months, on the band
 function renderHero() {
   const box = $("#p-hero");
@@ -1916,39 +2135,29 @@ function renderHero() {
   const dec1 = (x) => fmt(Math.round(x * 10) / 10).replace(".", ",");
   const kpi = (label, pts, unit, cls) => {
     const d = delta(pts);
-    return `<div><span>${label}</span><b>${dec1(last(pts))}${unit}</b>${d != null ? `<em class="${cls(d)}">${sign(d)}${unit.trim() === "%" ? "" : unit}</em>` : ""}</div>`;
+    return `<div><span>${label}</span><b>${dec1(last(pts))}${unit}</b>${d != null ? `<em class="${cls(d)}">${sign(d)}${unit.trim() === "%" ? " puan" : unit}</em>` : ""}</div>`;
   };
   const allW = w.length ? w : weight.slice(-1);
-  let chart = "";
-  const line = typeof movingAvg === "function" && w.length >= 7 ? movingAvg(w) : w;
-  if (line.length >= 2) {
-    const t0 = Date.parse(line[0][0]), t1 = Date.parse(line[line.length - 1][0]) || t0 + 1;
-    const vs = line.map((p) => p[1]), lo = Math.min(...vs), hi = Math.max(...vs), pad = Math.max(0.3, (hi - lo) * 0.15);
-    const X = (d) => ((Date.parse(d) - t0) / (t1 - t0 || 1)) * 300, Y = (v) => 6 + (1 - (v - lo + pad) / (hi - lo + 2 * pad)) * 72;
-    const pts = line.map(([d, v]) => `${X(d).toFixed(1)},${Y(v).toFixed(1)}`);
-    chart = `<div class="hero-chart"><svg viewBox="0 0 300 84" preserveAspectRatio="none" aria-hidden="true">
-      <path class="area" d="M${pts.join(" L")} L300,84 L0,84 Z"/><path class="ln" d="M${pts.join(" L")}"/></svg>
-      <div class="hero-axis"><span>${fmtDate(line[0][0])} · ${dec1(w[0][1])} kg</span><span>${fmtDate(w[w.length - 1][0])} · ${dec1(last(w))} kg</span></div></div>`;
-  }
-  box.innerHTML = `<div class="wk-title"><b>Son 3 ay</b><span>${w.length >= 7 ? "kilo: 7 günlük ortalama" : ""}</span></div>
-    <div class="hero-kpis">${kpi("Kilo", allW, " kg", () => "")}${b.length ? kpi("Yağ oranı", b, "%", (d) => (d < 0 ? "good" : d > 0 ? "bad" : "")) : ""}</div>${chart}`;
+  box.innerHTML = `<div class="wk-title"><b>Son 3 ay</b></div>
+    <div class="hero-kpis">${kpi("Kilo", allW, " kg", () => "")}${b.length ? kpi("Yağ oranı", b, "%", (d) => (d < 0 ? "good" : d > 0 ? "bad" : "")) : ""}</div><div class="chart"></div>`;
+  if (w.length > 1) lineChart(box.querySelector(".chart"), weightSeries(weight, (pts) => pts.filter(([d]) => d >= from)), { h: 180, unit: " kg", dec: 1, from, to: today(), minSpan: MIN_SPAN.kg,
+    idle: `Kilo · ${w.length} ölçüm` });
 }
 
 function renderBodyComp() {
   const box = $("#p-body");
   const all = bodyCompSeries();
-  const phases = [...(cache.phases || [])].sort((a, b) => b.start.localeCompare(a.start));
-
-  const [from, to] = bodyRangeDates();
+  const [from, to] = crDates();
   const inRange = (pts) => pts.filter((p) => p[0] >= from && p[0] <= to);
   const inRangeDate = (d) => d >= from && d <= to;
-  const pickHtml = crPicker("body", "90", phases.map((p) => [p.id, p.name]));
   const w = inRange(all.weight), bf = inRange(all.bf), lean = inRange(all.lean), fat = inRange(all.fat);
-  if (w.length < 2) { box.innerHTML = pickHtml + `<p class="hint">Bu dönemde en az 2 kilo ölçümü gerekiyor. Yağ oranı da girersen yağsız kütle ve yağ kütlesi hesaplanır.</p>`; return; }
+  if (w.length < 2) { box.innerHTML = `<p class="hint">Bu dönemde en az 2 kilo ölçümü gerekiyor. Yağ oranı da girersen yağsız kütle ve yağ kütlesi hesaplanır.</p>`; return; }
   const d = (pts) => (pts.length > 1 ? Math.round((pts[pts.length - 1][1] - pts[0][1]) * 10) / 10 : null);
   const sign = (x) => (x > 0 ? "+" : "") + fmt(x);
   const lastW = w[w.length - 1][0];
-  const tile = (label, pts, unit) => pts.length ? `<div><span>${label}${pts[pts.length - 1][0] !== lastW ? ` · ${fmtDate(pts[pts.length - 1][0])}` : ""}</span><b>${fmt(pts[pts.length - 1][1])}${unit}</b><em class="${d(pts) == null ? "" : d(pts) < 0 ? "down" : d(pts) > 0 ? "up" : ""}">${d(pts) == null ? "–" : sign(d(pts)) + unit}</em></div>` : "";
+  // good: -1 falling is good, 1 rising is good, 0 depends on the phase (body weight)
+  const tone = (x, good) => (!x || !good ? "" : Math.sign(x) === good ? "good" : "bad");
+  const tile = (label, pts, unit, good) => pts.length ? `<div><span>${label}${pts[pts.length - 1][0] !== lastW ? ` · ${fmtDate(pts[pts.length - 1][0])}` : ""}</span><b>${fmt(pts[pts.length - 1][1])}${unit}</b><em class="${tone(d(pts), good)}">${d(pts) == null ? "–" : sign(d(pts)) + (unit === "%" ? " puan" : unit)}</em></div>` : "";
   // a weight logged without a body fat value (no tape, or no height/sex in the profile) cannot be split into lean and fat
   const lastSplit = lean.length ? lean[lean.length - 1][0] : null;
   const pr = profile();
@@ -1960,7 +2169,7 @@ function renderBodyComp() {
   const avgK = nut.length ? Math.round(nut.reduce((a, n) => a + n.kcal, 0) / nut.length) : null;
   const span = (Date.parse(w[w.length - 1][0]) - Date.parse(w[0][0])) / 86400000;
   const lines = [];
-  lines.push(`Kilo haftada ${sign(Math.round(weekly * 100) / 100)} kg değişiyor (${sign(Math.round((weekly / w[0][1]) * 1000) / 10)}%).`);
+  lines.push(`Kilo haftada ${weekly > 0 ? "+" : ""}${fmt(weekly, 2)} kg değişiyor (${sign(Math.round((weekly / w[0][1]) * 1000) / 10)}%).`);
   if (avgK && nut.length >= 7 && span >= 14) {
     const maint = Math.round((avgK - slope * 7700) / 10) * 10; // ~7700 kcal per kg of body weight
     lines.push(Math.abs(weekly) < 0.1
@@ -1987,7 +2196,7 @@ function renderBodyComp() {
       <span class="comp-track"><span class="comp-bar" style-w="${Math.round((total / maxW) * 100)}"><i class="lean" style-w="${Math.round((l[1] / total) * 100)}">${fmt(l[1])}</i><i class="fat" style-w="${Math.round((f[1] / total) * 100)}">${fmt(f[1])}</i></span></span>
       <b class="comp-total">${fmt(total)} kg</b></div>`;
   }).join("")}<div class="legend"><span><i class="sw lean"></i>Yağsız kütle (kas, kemik, su…)</span><span><i class="sw fat"></i>Yağ kütlesi</span></div></div>` : "";
-  box.innerHTML = pickHtml + `<div class="tiles">${tile("Kilo", w, " kg")}${tile("Yağ oranı", bf, "%")}${tile("Yağsız kütle", lean, " kg")}${tile("Yağ kütlesi", fat, " kg")}</div>
+  box.innerHTML = `<div class="tiles">${tile("Kilo", w, " kg", 0)}${tile("Yağ oranı", bf, "%", -1)}${tile("Yağsız kütle", lean, " kg", 1)}${tile("Yağ kütlesi", fat, " kg", -1)}</div>
     <p class="hint">Küçük sayılar dönemin başından bu yana değişim.</p>${staleNote}
     ${compHtml}
     <p class="hint spaced">${lines.join(" ")}</p>
@@ -2060,7 +2269,7 @@ function computeBadges() {
   const olympia = Object.keys(wg).sort().find((k) => bigGroups.every((g) => (wg[k][g] || 0) >= 10)) || null;
   const olympiaBest = Math.max(0, ...Object.values(wg).map((m) => bigGroups.filter((g) => (m[g] || 0) >= 10).length));
   // records
-  const prDates = [...personalRecords().keys()].map((id) => { const s = cache.sets.find((x) => x.id === id); return wmap[s.workout_id]?.date; }).filter(Boolean).sort();
+  const prDates = [...personalRecords().keys()].map((id) => wmap[setById()[id]?.workout_id]?.date).filter(Boolean).sort();
   // steps: 10k a day, 7 days in a row
   const stepDays = cache.nutrition.filter((n) => (n.steps || 0) >= 10000).map((n) => n.date).sort();
   let sRun = 0, sBest = 0, walker = null;
@@ -2141,7 +2350,7 @@ function computeBadges() {
     club("🏋️", "100 kg Bench Kulübü", "Bench press'te 100 kg kaldır.", liftIds.bench, 100),
     club("🦍", "140 kg Squat Kulübü", "Squat'ta 140 kg kaldır.", liftIds.squat, 140),
     club("🐂", "180 kg Deadlift Kulübü", "Deadlift'te 180 kg kaldır.", liftIds.dead, 180),
-    ratio("🦵", "Bir Buçuk Kat", "Squat'ta vücut ağırlığının 1.5 katı", liftIds.squat, 1.5),
+    ratio("🦵", "Bir Buçuk Kat", "Squat'ta vücut ağırlığının 1,5 katı", liftIds.squat, 1.5),
     ratio("🏗️", "İki Kat", "Deadlift'te vücut ağırlığının 2 katı", liftIds.dead, 2),
     repsIn("🧗", "Barfiks 10", "Tek sette 10 barfiks (pull-up ya da chin-up).", liftIds.pull, 10),
     repsIn("🐒", "Barfiks 20", "Tek sette 20 barfiks. Artık maymunsun.", liftIds.pull, 20),
@@ -2186,7 +2395,7 @@ function extraBadges(sess, sessDates, wmap, exMap) {
   const bestMonth = Math.max(0, ...Object.values(months).map((l) => l.length));
   const athlete = Object.keys(months).sort().map((m) => months[m]).find((l) => l.length >= 12)?.[11] || null;
   // five or more muscle groups in one session
-  const groupsIn = (d) => new Set(cache.sets.filter((s) => wmap[s.workout_id]?.date === d).map((s) => exMap[s.exercise_id]?.muscle_group).filter((g) => g && g !== "Diğer")).size;
+  const groupsIn = (d) => new Set(setsOn(d).map((s) => exMap[s.exercise_id]?.muscle_group).filter((g) => g && g !== "Diğer")).size;
   const fullBody = sessDates.find((d) => groupsIn(d) >= 5) || null;
   // measurements and body fat
   const measureDays = [...new Set(cache.measurements.filter((m) => m.value != null).map((m) => m.date))].sort();
@@ -2248,7 +2457,7 @@ function trainingTotals() {
   let run = 0, best = 0;
   for (let i = 0; i < wk.length; i++) { run = i && Date.parse(wk[i]) - Date.parse(wk[i - 1]) === 7 * 86400000 ? run + 1 : 1; best = Math.max(best, run); }
   // best bench + squat + deadlift
-  const best1 = (re, not) => Math.max(0, ...cache.sets.filter((s) => { const n = cache.exercises.find((e) => e.id === s.exercise_id)?.name || ""; return re.test(n) && !not.test(n); }).map((s) => s.weight_kg || 0));
+  const best1 = (re, not) => Math.max(0, ...cache.exercises.filter((e) => re.test(e.name) && !not.test(e.name)).flatMap((e) => sessionsAsc(e.id).map((x) => x.top)));
   const big3 = best1(/bench press/i, /dumbbell|\bdb\b|close|incline|decline|smith|machine/i) +
     best1(/\bsquat\b/i, /hack|split|goblet|pendulum|belt|sissy|smith|v-squat|jump|front|box|pistol|dumbbell|overhead|zercher|safety/i) +
     best1(/deadlift/i, /romanian|stiff|single|dumbbell|rack|deficit|snatch/i);
@@ -2433,7 +2642,7 @@ async function renderVersion() {
   const el = $("#s-version");
   if (!el) return;
   const list = (label, items, cls) => (items?.length ? `<div class="cl-group ${cls}"><b>${label}</b><ul>${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "");
-  const entry = (c) => list("Eklendi", c.added, "add") + list("Değişti", c.changed, "chg") + list("Kaldırıldı", c.removed, "rem");
+  const entry = (c) => list("Eklendi", c.added, "add") + list("Değişti", c.changed, "chg") + list("Düzeltildi", c.fixed, "chg") + list("Kaldırıldı", c.removed, "rem");
   const cur = CHANGELOG.find((c) => c.v === APP_VERSION);
   const older = CHANGELOG.filter((c) => c.v < APP_VERSION);
   el.innerHTML = `<div class="ver-head">Sürüm <b>v${APP_VERSION}</b><span id="s-version-new"></span></div>
@@ -2514,6 +2723,7 @@ async function main() {
     if (rest.end) { requestWake(); tickRest(); }
   });
   $("#n-save").addEventListener("click", saveNutrition);
+  $("#view-nutrition").addEventListener("click", (ev) => { const b = ev.target.closest("[data-nt]"); if (b) onGoalEdit(b.dataset.nt); });
   for (const f of N_FIELDS) $("#n-" + f).addEventListener("input", renderTargets);
   renderTip();
   $("#n-tip").addEventListener("click", (ev) => { if (ev.target.id === "n-tip-next") { tipShift++; renderTip(); } });
@@ -2631,4 +2841,6 @@ async function main() {
   }
 }
 
-main();
+// a failed write must never look like a successful one
+window.addEventListener("unhandledrejection", (ev) => toast(`Kaydedilemedi: ${ev.reason?.message || "bilinmeyen hata"}. Uygulamayı kapatıp aç.`));
+main().catch((e) => { $("#w-root").innerHTML = `<p class="hint empty-state">Veriler açılamadı: ${esc(e.message)}. Uygulamayı kapatıp tekrar aç; verilerin silinmedi.</p>`; });

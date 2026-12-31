@@ -44,7 +44,13 @@ Verini sadece okur, hiçbir şeyi değiştirmez ve hiçbir yere göndermez. Öne
 
 ### Kurulum
 
-1. `skill/fitness-koc/` klasörünü bilgisayarında `~/.claude/skills/fitness-koc/` altına kopyala.
+1. Repoyu bilgisayarına indir ve skill klasörünü Claude Code'a bağla. Klasörü tek başına kopyalama; skill hareket adlarını uygulamanın
+   kütüphanesinden okur.
+   ```bash
+   git clone https://github.com/alpbayramoglu/fitness_tracker.git ~/fitness_tracker
+   mkdir -p ~/.claude/skills
+   ln -s ~/fitness_tracker/skill/fitness-koc ~/.claude/skills/fitness-koc
+   ```
 2. Telefonda Ayarlar → **Dışa aktar** ile aldığın dosyayı bilgisayarının **İndirilenler** klasörüne koy.
    Skill en yeni `fitness-export-*.json` dosyasını kendisi bulur.
 3. Claude Code'u aç ve aşağıdaki komutlardan birini yaz.
@@ -55,8 +61,10 @@ Verini sadece okur, hiçbir şeyi değiştirmez ve hiçbir yere göndermez. Öne
 |---|---|
 | `/fitness-koc form` | Tanışma formu. Önce kısa bir sağlık taraması, sonra hedef, haftada kaç gün ve kaç dakika, sakatlıklar, uyku, kardiyo, takviyeler. İstersen kan tahlili değerlerini de not eder. Cevaplar sadece bilgisayarında saklanır. **İlk kez kullanıyorsan buradan başla.** |
 | `/fitness-koc değerlendir` | Son dönemin değerlendirmesi: kas grubu başına haftalık set, ilerleyen ve duran hareketler, kalori ve kilo eğilimi, tahmini koruma kalorisi, notların ve 3 somut öneri. |
-| `/fitness-koc program` | Mevcut programının analizi: eksik ya da fazla çalışan bölgeler, itme/çekme dengesi, seans süresi. |
-| `/fitness-koc plato` | Duran hareketler ve olası sebepleri. Programdan çıkardığın ya da değiştirdiğin hareketleri plato saymaz. |
+| `/fitness-koc hafta` | Haftanın kısa özeti: ne yapıldı, ne arttı, ne eksik kaldı, gelecek hafta neye odaklanmalı. |
+| `/fitness-koc hareket Leg Press` | Tek bir hareketin geçmişi: seans seans setler, seanstaki sırası, notların ve sıradaki adım. |
+| `/fitness-koc program` | Mevcut programının analizi: sık atladığın günler, eksik ya da fazla çalışan bölgeler, itme/çekme dengesi, seans süresi. |
+| `/fitness-koc plato` | Duran hareketler ve olası sebepleri. Programı, hareketin sırasını ya da makineyi değiştirdiğinde bunu düşüş saymaz. |
 | `/fitness-koc deload` | Dinlenme haftası zamanı gelmiş mi? |
 | `/fitness-koc program-yaz` | Sana özel program. Önce tablo olarak gösterir, onaylarsan uygulamaya yüklenecek bir dosya üretir. |
 

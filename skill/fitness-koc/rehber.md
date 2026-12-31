@@ -8,27 +8,34 @@ Buradaki aralıklar sağlıklı yetişkinler için genel başlangıç noktasıd�
 
 - **Haftalık set, kas grubu başına:** Hacim arttıkça kas gelişimi artıyor, ama artış giderek azalıyor. 10+ set/hafta, 5 setin altına göre belirgin şekilde daha fazla kazanım sağladı. Başlangıç için 10–20 set makul bir aralık; güç kazanımı hacme daha az duyarlı.
   [Schoenfeld 2017] https://doi.org/10.1080/02640414.2016.1210197 · [Pelland 2025] https://doi.org/10.1007/s40279-025-02344-w
-- **Sıklık:** Bir kas grubunu haftada ≥2 kez çalıştırmak 1 kezden daha iyi kas gelişimi sağlıyor. Hacim eşitlendiğinde sıklığın güce etkisi küçük; sıklık daha çok hacmi dağıtmanın ve seans yorgunluğunu azaltmanın aracı.
-  [Schoenfeld 2016] https://doi.org/10.1007/s40279-016-0543-8 · [Grgic 2018] https://doi.org/10.1007/s40279-018-0872-x
+- **Dolaylı setler:** Bileşik hareketler yardımcı kasları da çalıştırır (press → triceps, row/pulldown → biceps). 67 çalışmalık meta-regresyonda
+  dolaylı setleri yarım sayan yöntem sonuçları en iyi açıkladı. `analiz.py` "dolaylı dahil" sayısını böyle hesaplar; hangi hareketin hangi kasa
+  sayılacağı bizim basitleştirmemiz. Kol hacmini değerlendirirken iki sayıya da bak.
+  [Pelland 2025] https://doi.org/10.1007/s40279-025-02344-w
+- **Sıklık:** Haftalık set eşitken sıklığın kas gelişimine belirgin etkisi görünmüyor; eski meta-analiz ≥2 günü daha iyi bulmuştu, sonraki
+  ikisi bunu doğrulamadı. Güçte ise sıklık arttıkça kazanım artıyor, ama azalan getiriyle; hacim eşitlenince fark küçülüyor [Grgic 2018]. Pratikte haftada 2 gün yine iyi bir varsayılan: haftalık
+  hacmi daha kısa ve daha dinç seanslara böler. Haftalık seti tamamlayan birine sırf "sıklık 1" diye program değiştirtme.
+  [Schoenfeld 2016] https://doi.org/10.1007/s40279-016-0543-8 · [Schoenfeld 2019] https://doi.org/10.1080/02640414.2018.1555906 ·
+  [Grgic 2018] https://doi.org/10.1007/s40279-018-0872-x · [Pelland 2025]
 - **Seviyeye göre başlangıç:** Yeni başlayan haftada 2–3 gün tüm vücut; orta seviye 3–4 gün; ileri seviye 4–6 gün bölünmüş program.
   [ACSM 2009] https://doi.org/10.1249/mss.0b013e3181915670
 
 ## Program tipi (split)
 
-Hacim eşit olduğunda split ve full body benzer güç ve kas kazanımı sağlıyor; belirleyici olan kas grubu başına haftalık set ve
-sıklık (≥2/hafta). Tip seçimi bu yüzden gün sayısına, seans süresine, toparlanmaya ve tercihe göre yapılır.
+Hacim eşit olduğunda split ve full body benzer güç ve kas kazanımı sağlıyor; belirleyici olan kas grubu başına haftalık set.
+Tip seçimi bu yüzden gün sayısına, seans süresine, toparlanmaya ve tercihe göre yapılır.
 [Ramos-Campo 2024] https://doi.org/10.1519/jsc.0000000000004774
 
 | Tip | Gün/hafta | Kas grubu sıklığı | İyi yanı | Dikkat |
 |---|---|---|---|---|
 | Full body | 2–4 | 2–4 | Az günle yüksek sıklık; yeni başlayan için ideal | Her seansta bacak + bileşikler; ağır squat/deadlift'i farklı günlere dağıt |
 | Upper / Lower | 4 | 2 | Dengeli, esnek, toparlanma kolay | Lower günleri ağır; squat ve deadlift'i iki lower gününe böl |
-| PPL (3 gün) | 3 | 1 | Basit | Sıklık 1 — hacim ve gelişim için zayıf; ancak kısıtlı zamanda |
+| PPL (3 gün) | 3 | 1 | Basit | Sıklık 1: haftalık seti tek seansa sığdırmak zor; ancak kısıtlı zamanda |
 | PPL (6 gün) | 6 | 2 | Yüksek hacim, odaklı seanslar | Çok gün; toparlanma, uyku ve iş yükü uygun olmalı |
 | PPL + Upper/Lower | 5 | ~2 | 5 günde her kas ~2 kez | Gün sırası önemli (Legs ile Lower arka arkaya gelmesin) |
 | Torso / Limbs | 4 | 2 | Kollar ve bacaklar birlikte; üst vücut bileşikleri tek günde | Limbs günü uzun olabilir |
 | Arnold (göğüs+sırt / omuz+kol / bacak) | 3 veya 6 | 1–2 | Antagonist süper setlerle zaman kazancı | 3 günlük versiyonda sıklık 1 |
-| Bro split (her gün bir kas grubu) | 5 | 1 | Seans başı yüksek hacim, sevilen format | Sıklık 1; aynı haftalık hacim 2 güne bölününce genelde daha iyi [Schoenfeld 2016] |
+| Bro split (her gün bir kas grubu) | 5 | 1 | Seans başı yüksek hacim, sevilen format | Sıklık 1; seansın sonundaki setler yorgun geçer. Hacim eşitse kas gelişimi benzer [Schoenfeld 2019] |
 | Güç / powerlifting | 3–4 | squat/bench/deadlift 1–3 | Ana kaldırışlarda beceri ve güç | Hipertrofi hacmi için yardımcı hareketler gerekir; ağır günleri ayır |
 
 Seçim ilkeleri:
@@ -75,8 +82,9 @@ Seçim ilkeleri:
 
 ## Toparlanma, yorgunluk ve deload
 
-- **Deload:** Uzman konsensüsüne göre deload, toparlanmayı desteklemek için antrenman yükünün planlı olarak azaltıldığı bir dönem. Uygulamada genellikle 4–8 haftada bir, yaklaşık bir hafta, çoğunlukla set sayısı azaltılarak yapılıyor. Kanıt uygulayıcı görüşüne dayanıyor, deneysel kanıt sınırlı.
-  [Bell 2023] https://doi.org/10.1186/s40798-023-00633-0
+- **Deload:** Uzman konsensüsüne göre deload, toparlanmayı desteklemek için antrenman yükünün planlı olarak azaltıldığı bir dönem. Uygulamada genellikle 4–8 haftada bir, yaklaşık bir hafta, çoğunlukla set sayısı azaltılarak yapılıyor. Kanıt uygulayıcı görüşüne dayanıyor, deneysel kanıt sınırlı. Randomize bir çalışmada (39 kişi, 9 hafta) ortada 1 hafta tamamen ara vermek kas
+  gelişimini değiştirmedi, bacak gücü kazanımını ise azalttı. Bu yüzden bırakmak yerine set azaltılır ve takvime göre değil, işaretlere göre yapılır.
+  [Bell 2023] https://doi.org/10.1186/s40798-023-00633-0 · [Coleman 2024] https://doi.org/10.7717/peerj.16777
 - **Uyku:** Yetişkinlere gecede en az 7 saat öneriliyor. Diyet sırasında uyku kısıtlanınca verilen kilonun daha büyük kısmı yağsız kütleden gidiyor.
   [Watson 2015] https://doi.org/10.5665/sleep.4716 · [Nedeltcheva 2010] https://doi.org/10.7326/0003-4819-153-7-201010050-00006
 - **Stres:** Kronik psikolojik stres, ağır antrenmandan sonra kas işlevinin toparlanmasını yavaşlatıyor.

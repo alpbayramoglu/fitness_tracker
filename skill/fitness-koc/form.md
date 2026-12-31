@@ -128,6 +128,10 @@ Sağ omuz: bench'te 3/10 ağrı (2026-09) …
 ## Takviyeler
 Kreatin 5 g, protein tozu
 
+## Açık konular
+Sonraki değerlendirmede kontrol edilecekler. Kapanan satır silinir.
+- YYYY-MM-DD: Bench Press 3×8 olunca 62,5 kg'a geçildi mi?
+
 ## Değerlendirme geçmişi
 - YYYY-MM-DD: özet (1–2 satır), verilen program dosyası adı
 ```

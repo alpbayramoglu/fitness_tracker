@@ -53,6 +53,25 @@ Seçim ilkeleri:
   [Schoenfeld 2016b] https://doi.org/10.1519/jsc.0000000000001272
 - **Hareket açıklığı:** Kasın uzamış pozisyonunda çalışmak kas gelişimi için avantajlı görünüyor.
   [Pedrosa 2021] https://doi.org/10.1080/17461391.2021.1927199
+- **Rectus femoris:** Hem kalçayı hem dizi geçer; squat/leg press'te kalça da açıldığı için az çalışır, tek eklemli diz ekstansiyonu daha uygun. Leg extension'da kalça daha açıkken (40° vs 90° fleksiyon, sırtlık yatık) rectus femoris daha çok büyüdü (10 hf, antrenmansız 22 erkek; tek çalışma, kanıt sınırlı).
+  [Larsen 2024] https://doi.org/10.1080/02640414.2024.2444713
+- **Squat vs leg press:** Quad kas gelişimini doğrudan karşılaştıran randomize çalışma bulunamadı (2026-12). 10 haftalık karşılaştırmada squat, maksimal squat gücüne daha iyi aktardı; abstract'ta kas gelişimi farkı raporlanmıyor. Hipertrofi için ikisi de çok eklemli quad hareketi; seçim sakatlık/yorgunluk/tercihe göre.
+  [Rossi 2018] https://doi.org/10.23736/S0022-4707.16.06698-6
+- **Triceps, kol pozisyonu:** Kablo ile overhead extension, nötr kol (pushdown tipi) pozisyona göre 12 haftada daha fazla triceps hacmi artışı sağladı: long head +%28,5 vs +%19,6, lateral+medial +%14,6 vs +%10,5, tüm triceps +%19,9 vs +%13,9 (MRI). Overhead'de kullanılan ağırlık %34–39 daha düşüktü. Tek çalışma, 21 kişi, kol içi karşılaştırma, ROM 90–0°; sadece pushdown tipiyle kıyaslandı, "tüm hareketlerden üstün" değil.
+  [Maeo 2023] https://doi.org/10.1080/17461391.2022.2100279
+- **Triceps, bileşik vs izole:** Bench press tek başına triceps'te anlamlı büyüme sağlamadı; lying triceps press long head'i, bench press lateral head'i daha çok büyüttü (43 erkek, randomize). İtiş setleri long head için izole çalışmanın yerini tutmaz.
+  [Brandão 2020] https://doi.org/10.1519/JSC.0000000000003550
+- **Biceps, hareket açıklığı ve varyasyon:** Preacher curl'de ilk açıklık (kol düz, 0–68°) son açıklığa göre distal biceps'i daha çok büyüttü (19 kadın, kol içi). Preacher distal, incline curl proksimal bölgede daha çok kalınlık artışı sağladı (63 kadın, randomize). Direnç profili eşitlenince preacher ve Bayesian (omuz geride) kablo curl benzer sonuç verdi (15 erkek, kol içi). Sonuç: varyasyonlar bölgesel fark yaratabilir; toplam gelişimde büyük fark kanıtı yok, karışık.
+  [Pedrosa 2023] https://doi.org/10.3390/sports11020039 · [Kassiano 2025] https://doi.org/10.1055/a-2517-0509 · [Attarieh 2025] https://doi.org/10.1002/ejsc.12279
+- **Yan omuz:** Kablo ve dumbbell lateral raise, antrenmanlı kişilerde 8 haftada benzer yan omuz kalınlığı artışı (%3–5) sağladı (24 kişi, kol içi, tükenişe 5 set × 2/hf). Varyasyon seçimi tercih/eklem rahatlığına göre.
+  [Larsen 2025] https://doi.org/10.3389/fphys.2025.1611468
+- **Yan omuz, overhead press vs lateral raise:** Kas gelişimini karşılaştıran çalışma bulunamadı (2026-12); yalnız EMG. Antrenmanlı 13 erkekte (%60 1RM, 12 tekrar) orta deltoid aktivasyonu lateral raise'te %30, shoulder press'te %28 MVIC, fark anlamlı değil; shoulder press ön deltoidi, lateral raise arka deltoidi daha çok çalıştırdı. 8 vücut geliştiricide ense arkası barbell press, önden press ve makine press'e göre orta deltoidi daha çok aktive etti; önden press göğsü daha çok kullandı. EMG kas gelişimini öngörmek için zayıf kanıt.
+  [Campos 2020] https://doi.org/10.2478/hukin-2020-0033 · [Coratella 2022] https://doi.org/10.3389/fphys.2022.825880
+- **Pull-up / pulldown varyasyonları:** Kas gelişimini karşılaştıran çalışma bulunamadı (2026-12); yalnız EMG. Chin-up'ta biceps ve göğüs, pull-up'ta alt trapez daha aktif; lat benzer. Pulldown'da pronasyon tutuş supinasyona göre lat aktivasyonunu artırdı, tutuş genişliği fark yaratmadı. EMG kas gelişimini öngörmek için zayıf kanıt.
+  [Youdas 2010] https://doi.org/10.1519/JSC.0b013e3181f1598c · [Lusk 2010] https://doi.org/10.1519/JSC.0b013e3181ddb0ab
+- **Karın ve bölgesel yağ:** 6 hafta, haftada 5 gün karın egzersizi (diyet sabit) karın yağını, bel çevresini ve yağ oranını değiştirmedi (24 sedanter kişi, randomize). Kilolu erkeklerde 10 hafta, haftada 4 × ~57 dk karın dayanıklılık çalışması gövde yağını koşuya göre ~0,7 kg daha fazla azalttı; toplam yağ kaybı benzerdi. Pratikte bölgesel yağ yakımı ya yok ya da çok küçük; karın görünürlüğü toplam yağ kaybına bağlı. Karın kasını büyütmeye özgü güçlü çalışma bulunamadı (2026-12); genel hacim/yük ilkeleri varsayılır.
+  [Vispute 2011] https://doi.org/10.1519/JSC.0b013e3181fb4a46 · [Brobakken 2023] https://doi.org/10.14814/phy2.15853
+- **Ön kol:** Ön kol kas gelişimini ölçen kontrollü çalışma bulunamadı (2026-12); mevcut çalışmalar güç ölçüyor. Genel hacim/tükenişe yakınlık ilkeleri geçerli varsayılır, kanıt sınırlı.
 
 ## Toparlanma, yorgunluk ve deload
 
@@ -100,6 +119,8 @@ Seçim ilkeleri:
   [Iraki 2019] https://doi.org/10.3390/sports7070154
 - **Takviye:** Kreatin monohidrat 3–5 g/gün, güvenli ve etkili. Kafein antrenmandan ~60 dk önce 3–6 mg/kg.
   [Kreider 2017] https://doi.org/10.1186/s12970-017-0173-z · [Guest 2021] https://doi.org/10.1186/s12970-020-00383-4
+- **Omega-3, D vitamini, magnezyum ve kas kütlesi:** Omega-3, plaseboya göre yağsız kütleyi anlamlı artırmadı (11 çalışma, meta-analiz). D vitamini, kan düzeyi >25 nmol/L olan yetişkinlerde kas gücünü değiştirmedi; eksiklikte (<25) kalça kas gücünde büyük artış (2 çalışma, az veri). Plasebo kontrollü RCT meta-analizi D vitamininin kas sağlığına yararını desteklemedi. Magnezyum, sporcu ve aktif kişilerde kas gücü/gücü artırmadı; fayda yaşlı ve eksikliği olanlarda. Pratik: bu takviyeler eksiklik yoksa kas kazanımını artırmaz; eksiklik tahlille saptanır, düzeltme hekimle.
+  [Delpino 2021] https://doi.org/10.1016/j.clnesp.2021.05.002 · [Stockton 2011] https://doi.org/10.1007/s00198-010-1407-y · [Bislev 2021] https://doi.org/10.1002/jbmr.4412 · [Wang 2017] https://doi.org/10.1684/mrh.2018.0430
 - **Arginin:** Kuvvet/hipertrofi için önerme. Akut 6 g kas kan hacmini artırdı ama kuvveti artırmadı; kuvvet odaklı
   meta-analizler (az çalışma) etki bulmuyor. Viribay 2020'nin pozitif etkisi (aerobik ES ~0.84, anaerobik ~0.24) hatalı
   hesaplama eleştirisi aldı. Oral arginin bağırsakta büyük ölçüde yıkılır; plazma arginini sitrülin daha iyi yükseltir.
